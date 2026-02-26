@@ -198,7 +198,7 @@ const ROLE_STYLES: Record<string, string> = {
 };
 
 const COLUMNS: Column<User>[] = [
-  { key: "id", label: "ID", sortable: true, width: 60 },
+  { key: "id", label: "ID", sortable: true, width: 60, align: "center" },
   { key: "name", label: "Name", sortable: true },
   { key: "email", label: "Email", sortable: true },
   {
@@ -234,12 +234,12 @@ const COLUMNS: Column<User>[] = [
 
 export default function Home() {
   return (
-    <main className="p-8 min-h-screen bg-white-150">
+    <main className="p-8 min-h-screen bg-white-150 dark:bg-slate-950 transition-colors duration-200">
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold text-dark-300">
+        <h1 className="text-2xl font-semibold text-dark-300 dark:text-slate-100">
           AdvancedTable Demo
         </h1>
-        <p className="text-sm text-grey-300 mt-1">
+        <p className="text-sm text-grey-300 mt-1 dark:text-slate-400">
           {SAMPLE_DATA.length} users · sorting, filtering, pagination &amp;
           column resizing
         </p>

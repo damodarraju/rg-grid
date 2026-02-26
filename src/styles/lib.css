@@ -11,3 +11,937 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ══════════════════════════════════════════════════════════
+   RGGrid — Enterprise SaaS document-table visual theme
+   ALL rules are scoped under .rg-grid. Zero global leakage.
+   ══════════════════════════════════════════════════════════ */
+
+/* ─────────────────────────────────────────────────────────
+   1. DESIGN TOKENS  (light-mode defaults, all scoped)
+   ───────────────────────────────────────────────────────── */
+.rg-grid {
+  /* Typography */
+  --rg-font-family:
+    Inter, "Inter Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    system-ui, sans-serif;
+  --rg-font-size-header: 12px;
+  --rg-font-size-body: 13.5px;
+  --rg-font-size-caption: 11.5px;
+  --rg-font-size-meta: 11px;
+  --rg-font-weight-header: 500;
+  --rg-font-weight-body: 400;
+  --rg-font-weight-strong: 500;
+  --rg-font-weight-label: 500;
+  --rg-line-height-header: 1.4;
+  --rg-line-height-body: 1.55;
+  --rg-letter-spacing-header: 0.01em;
+
+  /* Spacing — cell padding targets ~52 px row height */
+  --rg-cell-padding-x: 16px;
+  --rg-cell-padding-y: 15px;
+  --rg-header-padding-x: 16px;
+  --rg-header-padding-y: 11px;
+  --rg-pill-padding-x: 8px;
+  --rg-pill-padding-y: 2px;
+  --rg-pill-gap: 5px;
+  --rg-indicator-gap: 4px;
+  --rg-toolbar-padding-x: 16px;
+  --rg-toolbar-padding-y: 10px;
+  --rg-control-height: 26px;
+  --rg-control-padding-x: 7px;
+
+  /* Radius */
+  --rg-radius-xs: 4px;
+  --rg-radius-sm: 5px;
+  --rg-radius-md: 7px;
+  --rg-radius-lg: 10px;
+  --rg-radius-xl: 12px;
+  --rg-radius-pill: 999px;
+
+  /* Borders */
+  --rg-border-width: 1px;
+  --rg-border-width-neg: -1px;
+
+  /* Motion */
+  --rg-motion-fast: 120ms;
+  --rg-motion-ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* Opacity */
+  --rg-opacity-muted: 0.35;
+  --rg-opacity-hover-icon: 0.7;
+  --rg-opacity-handle: 0.18;
+  --rg-opacity-handle-hover: 0.52;
+
+  /* Surface colors */
+  --rg-bg-canvas: #ffffff;
+  --rg-bg-surface: #ffffff;
+  --rg-bg-surface-subtle: #f7f8fa;
+  --rg-bg-row-alt: #fafbfc;
+  --rg-bg-row-hover: #f1f4f8;
+  --rg-bg-input: #f7f8fa;
+  --rg-bg-toolbar: #f7f8fa;
+  --rg-bg-chip: #edf2f3;
+  --rg-bg-chip-hover: rgba(0, 0, 0, 0.06);
+  --rg-bg-control: #ffffff;
+
+  /* Border colors */
+  --rg-border-card: #e0e5eb;
+  --rg-border-subtle: #e8ecf0;
+  --rg-border-strong: #d8dfe8;
+  --rg-border-divider: #eef1f6;
+
+  /* Text colors */
+  --rg-text-primary: #18202c;
+  --rg-text-secondary: #364050;
+  --rg-text-muted: #6b7a8d;
+  --rg-text-subtle: #95a0ad;
+  --rg-text-placeholder: #aab3bc;
+  --rg-text-inverse: #ffffff;
+
+  /* Icon colors */
+  --rg-icon-muted: #a2abbb;
+  --rg-icon-active: #4a6f74;
+
+  /* State colors */
+  --rg-state-hover-bg: #f1f4f8;
+  --rg-state-active-bg: #eaedf3;
+  --rg-bg-selected: #e6f0f2;
+  --rg-focus-border: #8aabb0;
+  --rg-focus-ring: rgba(79, 130, 135, 0.14);
+
+  /* Status — success */
+  --rg-status-success-bg: #edf7f2;
+  --rg-status-success-border: #c5e5d5;
+  --rg-status-success-text: #1c6b50;
+  /* Status — warning */
+  --rg-status-warning-bg: #fdf4e5;
+  --rg-status-warning-border: #edd9a8;
+  --rg-status-warning-text: #8c601a;
+  /* Status — danger */
+  --rg-status-danger-bg: #fbeaea;
+  --rg-status-danger-border: #ebbebe;
+  --rg-status-danger-text: #8c2e2e;
+  /* Status — info */
+  --rg-status-info-bg: #e7f1fc;
+  --rg-status-info-border: #b8d4f2;
+  --rg-status-info-text: #1a5998;
+  /* Status — neutral */
+  --rg-status-neutral-bg: #f2f4f7;
+  --rg-status-neutral-border: #dde2ea;
+  --rg-status-neutral-text: #505e72;
+
+  /* Shadows */
+  --rg-shadow-card:
+    0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.04);
+  --rg-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --rg-shadow-dropdown:
+    0 6px 20px rgba(16, 24, 40, 0.1), 0 2px 6px rgba(16, 24, 40, 0.06);
+  --rg-input-inset: inset 0 1px 0 rgba(16, 24, 40, 0.03);
+
+  /* Composite tokens */
+  --rg-header-shadow: 0 1px 0 var(--rg-border-subtle);
+  --rg-col-divider-shadow: inset 1px 0 0 var(--rg-border-divider);
+  --rg-focus-ring-shadow: 0 0 0 3px var(--rg-focus-ring);
+}
+
+/* ─────────────────────────────────────────────────────────
+   2. BASE — root container
+   ───────────────────────────────────────────────────────── */
+
+/* Scoped box-sizing reset — never bleeds out of .rg-grid */
+.rg-grid,
+.rg-grid *,
+.rg-grid *::before,
+.rg-grid *::after {
+  box-sizing: border-box;
+}
+
+.rg-grid {
+  font-family: var(--rg-font-family);
+  font-size: var(--rg-font-size-body);
+  line-height: var(--rg-line-height-body);
+  color: var(--rg-text-primary);
+  background-color: var(--rg-bg-canvas);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.rg-grid table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: var(--rg-font-family);
+  background-color: var(--rg-bg-surface);
+}
+
+/* Shadow utility overrides — uses token shadows */
+.rg-grid .shadow-sm {
+  box-shadow: var(--rg-shadow-card);
+}
+.rg-grid .shadow-xl {
+  box-shadow: var(--rg-shadow-dropdown);
+}
+
+/* ─────────────────────────────────────────────────────────
+   3. TABLE CARD WRAPPER
+   ───────────────────────────────────────────────────────── */
+/* Target the card: has rounded-xl + shadow-sm but NOT shadow-xl */
+.rg-grid .rounded-xl.border-grey-100.shadow-sm {
+  border-color: var(--rg-border-card);
+  box-shadow: var(--rg-shadow-card);
+}
+
+/* ─────────────────────────────────────────────────────────
+   4. TABLE HEADER
+   ───────────────────────────────────────────────────────── */
+.rg-grid thead {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background-color: var(--rg-bg-surface-subtle);
+}
+
+/* Header row: override Tailwind bg-white-200 + border-b */
+.rg-grid thead tr.bg-white-200 {
+  background-color: var(--rg-bg-surface-subtle) !important;
+  border-bottom-color: transparent !important;
+  box-shadow: var(--rg-header-shadow);
+}
+
+/* Header cell inner padding */
+.rg-grid thead th > div.px-4 {
+  padding: var(--rg-header-padding-y) var(--rg-header-padding-x);
+}
+
+/* Header label — remove uppercase, tune weight + size */
+.rg-grid thead th span.text-xs {
+  font-size: var(--rg-font-size-header);
+  font-weight: var(--rg-font-weight-header);
+  line-height: var(--rg-line-height-header);
+  color: var(--rg-text-muted);
+  letter-spacing: var(--rg-letter-spacing-header);
+  text-transform: none;
+}
+
+/* Also kill uppercase from Tailwind utility directly */
+.rg-grid thead th span.uppercase {
+  text-transform: none;
+}
+.rg-grid thead th span.tracking-wider {
+  letter-spacing: var(--rg-letter-spacing-header);
+}
+
+/* Column dividers (shadow on adjacent header cells) */
+.rg-grid thead th + th {
+  box-shadow: var(--rg-col-divider-shadow);
+}
+
+/* Drag-over column: component adds bg-primary-100 during drag */
+.rg-grid thead th.bg-primary-100 {
+  background-color: var(--rg-bg-selected) !important;
+}
+
+/* Sort icons — inactive: ghost, reveal on hover */
+.rg-grid thead th .group svg.text-grey-200 {
+  color: var(--rg-icon-muted);
+}
+
+/* Sort icon — active */
+.rg-grid thead th svg.text-primary-400 {
+  color: var(--rg-icon-active);
+  opacity: 1;
+}
+
+/* Filter icon */
+.rg-grid [data-filter-icon] {
+  opacity: var(--rg-opacity-muted);
+  transition:
+    opacity var(--rg-motion-fast) var(--rg-motion-ease),
+    color var(--rg-motion-fast) var(--rg-motion-ease);
+}
+.rg-grid thead th:hover [data-filter-icon] {
+  opacity: var(--rg-opacity-hover-icon);
+}
+.rg-grid [data-filter-icon] svg {
+  color: var(--rg-icon-muted);
+}
+.rg-grid [data-filter-icon] svg.text-primary-400 {
+  color: var(--rg-icon-active);
+  opacity: 1;
+}
+
+/* Resize handle */
+.rg-grid [data-resize-handle] {
+  opacity: var(--rg-opacity-handle);
+  background-color: transparent;
+  transition:
+    opacity var(--rg-motion-fast) var(--rg-motion-ease),
+    background-color var(--rg-motion-fast) var(--rg-motion-ease);
+}
+.rg-grid thead th:hover [data-resize-handle] {
+  opacity: var(--rg-opacity-handle-hover);
+}
+.rg-grid [data-resize-handle]:hover {
+  opacity: 1;
+  background-color: var(--rg-state-active-bg) !important;
+}
+.rg-grid [data-resize-handle] svg {
+  color: var(--rg-icon-muted);
+}
+
+/* ─────────────────────────────────────────────────────────
+   5. BODY ROWS & CELLS
+   ───────────────────────────────────────────────────────── */
+/* Row dividers — replace the Tailwind divide-grey-100 color */
+.rg-grid tbody.divide-y.divide-grey-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--rg-border-divider);
+}
+
+/* Row base */
+.rg-grid tbody tr {
+  background-color: var(--rg-bg-surface);
+  transition: background-color var(--rg-motion-fast) var(--rg-motion-ease);
+}
+.rg-grid tbody tr.bg-white {
+  background-color: var(--rg-bg-surface);
+}
+
+/* Zebra striping — every even row gets a whisper of tint */
+.rg-grid tbody tr.bg-white:nth-child(even) {
+  background-color: var(--rg-bg-row-alt);
+}
+
+/* Row hover — override all background combinations */
+.rg-grid tbody tr:hover,
+.rg-grid tbody tr.bg-white:hover,
+.rg-grid tbody tr.bg-white:nth-child(even):hover {
+  background-color: var(--rg-bg-row-hover) !important;
+}
+
+/* Cells — base */
+.rg-grid tbody td {
+  font-size: var(--rg-font-size-body);
+  line-height: var(--rg-line-height-body);
+  font-weight: var(--rg-font-weight-body);
+  color: var(--rg-text-secondary);
+  padding: var(--rg-cell-padding-y) var(--rg-cell-padding-x);
+  vertical-align: middle;
+  text-align: left;
+}
+
+/* Override Tailwind cell padding utilities */
+.rg-grid tbody td.px-4,
+.rg-grid tbody td.py-3,
+.rg-grid tbody td.py-3\.5 {
+  padding: var(--rg-cell-padding-y) var(--rg-cell-padding-x);
+}
+
+/* Primary (first) column — slightly bolder */
+.rg-grid tbody td:first-child {
+  font-weight: var(--rg-font-weight-strong);
+  color: var(--rg-text-primary);
+}
+
+/* Muted text helpers inside cells */
+.rg-grid tbody td .text-grey-300,
+.rg-grid tbody td .text-grey-200 {
+  color: var(--rg-text-subtle);
+}
+
+/* ─────────────────────────────────────────────────────────
+   6. SKELETON / LOADING ROWS
+   ───────────────────────────────────────────────────────── */
+.rg-grid tbody tr.animate-pulse {
+  background-color: var(--rg-bg-surface);
+}
+.rg-grid tbody tr.animate-pulse:nth-child(even) {
+  background-color: var(--rg-bg-row-alt);
+}
+.rg-grid tbody tr.animate-pulse td {
+  padding: var(--rg-cell-padding-y) var(--rg-cell-padding-x);
+}
+.rg-grid tr.animate-pulse .bg-grey-100 {
+  background-color: var(--rg-border-subtle);
+  border-radius: var(--rg-radius-sm);
+}
+
+/* ─────────────────────────────────────────────────────────
+   7. SEARCH / TOOLBAR INPUT
+   ───────────────────────────────────────────────────────── */
+/* Override all text inputs (not checkboxes / radios) */
+.rg-grid input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) {
+  height: 36px;
+  background-color: var(--rg-bg-input);
+  border-color: var(--rg-border-strong);
+  color: var(--rg-text-primary);
+  font-size: var(--rg-font-size-body);
+  font-family: var(--rg-font-family);
+  box-shadow: var(--rg-input-inset);
+  transition:
+    border-color var(--rg-motion-fast) var(--rg-motion-ease),
+    box-shadow var(--rg-motion-fast) var(--rg-motion-ease),
+    background-color var(--rg-motion-fast) var(--rg-motion-ease);
+}
+.rg-grid
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):hover {
+  border-color: var(--rg-border-strong);
+}
+.rg-grid
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):focus,
+.rg-grid
+  input:not([type="checkbox"]):not([type="radio"]):not(
+    [type="hidden"]
+  ):focus-visible {
+  border-color: var(--rg-focus-border);
+  box-shadow: var(--rg-focus-ring-shadow);
+  background-color: var(--rg-bg-surface);
+  outline: none;
+}
+.rg-grid input::placeholder {
+  color: var(--rg-text-placeholder);
+  font-weight: 400;
+}
+
+/* Search icon color */
+.rg-grid .relative > svg.absolute.text-grey-300 {
+  color: var(--rg-text-subtle);
+}
+
+/* ─────────────────────────────────────────────────────────
+   8. ACTIVE FILTER CHIPS
+   ───────────────────────────────────────────────────────── */
+.rg-grid span.bg-primary-100.text-primary-600 {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 10px;
+  background-color: var(--rg-bg-chip) !important;
+  border-color: var(--rg-border-subtle) !important;
+  border-radius: var(--rg-radius-pill);
+  color: var(--rg-text-muted) !important;
+  font-size: var(--rg-font-size-caption);
+  font-weight: var(--rg-font-weight-label);
+  line-height: 1.5;
+}
+
+/* Chip remove button */
+.rg-grid span.bg-primary-100 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background-color: transparent;
+  color: var(--rg-text-subtle);
+  transition:
+    background-color var(--rg-motion-fast) var(--rg-motion-ease),
+    color var(--rg-motion-fast) var(--rg-motion-ease);
+}
+.rg-grid span.bg-primary-100 button:hover {
+  background-color: var(--rg-bg-chip-hover);
+  color: var(--rg-text-secondary);
+}
+
+/* "Clear all" link */
+.rg-grid .underline.underline-offset-2 {
+  color: var(--rg-text-subtle);
+  font-size: var(--rg-font-size-caption);
+}
+.rg-grid .underline.underline-offset-2:hover {
+  color: var(--rg-text-secondary);
+}
+
+/* ─────────────────────────────────────────────────────────
+   8b. CHECKBOX ACCENT COLOR
+   ───────────────────────────────────────────────────────── */
+/* Tokenize the accent colour used in filter popovers */
+.rg-grid input[type="checkbox"] {
+  accent-color: var(--rg-icon-active);
+  cursor: pointer;
+}
+
+/* ─────────────────────────────────────────────────────────
+   9. STATUS / SEMANTIC BADGE PILLS
+   ───────────────────────────────────────────────────────── */
+.rg-grid .status,
+.rg-grid .badge,
+.rg-grid .pill,
+.rg-grid .rg-status,
+.rg-grid [data-status] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rg-pill-gap);
+  padding: var(--rg-pill-padding-y) var(--rg-pill-padding-x);
+  border-radius: var(--rg-radius-pill);
+  font-size: var(--rg-font-size-caption);
+  font-weight: var(--rg-font-weight-label);
+  line-height: var(--rg-line-height-header);
+  border: var(--rg-border-width) solid var(--rg-status-neutral-border);
+  background-color: var(--rg-status-neutral-bg);
+  color: var(--rg-status-neutral-text);
+  white-space: nowrap;
+  letter-spacing: 0;
+}
+
+.rg-grid .status.success,
+.rg-grid .badge.success,
+.rg-grid .pill.success,
+.rg-grid .rg-status.success,
+.rg-grid [data-status="success"] {
+  background-color: var(--rg-status-success-bg);
+  border-color: var(--rg-status-success-border);
+  color: var(--rg-status-success-text);
+}
+.rg-grid .status.warning,
+.rg-grid .badge.warning,
+.rg-grid .pill.warning,
+.rg-grid .rg-status.warning,
+.rg-grid [data-status="warning"] {
+  background-color: var(--rg-status-warning-bg);
+  border-color: var(--rg-status-warning-border);
+  color: var(--rg-status-warning-text);
+}
+.rg-grid .status.danger,
+.rg-grid .status.error,
+.rg-grid .badge.danger,
+.rg-grid .pill.danger,
+.rg-grid .rg-status.danger,
+.rg-grid [data-status="danger"],
+.rg-grid [data-status="error"] {
+  background-color: var(--rg-status-danger-bg);
+  border-color: var(--rg-status-danger-border);
+  color: var(--rg-status-danger-text);
+}
+.rg-grid .status.info,
+.rg-grid .badge.info,
+.rg-grid .pill.info,
+.rg-grid .rg-status.info,
+.rg-grid [data-status="info"] {
+  background-color: var(--rg-status-info-bg);
+  border-color: var(--rg-status-info-border);
+  color: var(--rg-status-info-text);
+}
+
+/* ─────────────────────────────────────────────────────────
+   10. PAGINATION TOOLBAR
+   ───────────────────────────────────────────────────────── */
+/* Toolbar bar */
+.rg-grid .border-t.border-grey-100.bg-white {
+  background-color: var(--rg-bg-toolbar) !important;
+  border-top: var(--rg-border-width) solid var(--rg-border-subtle) !important;
+  padding: var(--rg-toolbar-padding-y) var(--rg-toolbar-padding-x) !important;
+}
+
+/* "Rows per page" label */
+.rg-grid .border-t.border-grey-100.bg-white .text-grey-300 {
+  color: var(--rg-text-subtle);
+  font-size: var(--rg-font-size-meta);
+}
+
+/* Counted results label */
+.rg-grid .border-t.border-grey-100.bg-white .tabular-nums {
+  color: var(--rg-text-muted);
+  font-size: var(--rg-font-size-meta);
+}
+
+/* Page indicator (X / Y span) */
+.rg-grid .border-t.border-grey-100.bg-white span.text-dark-200 {
+  color: var(--rg-text-muted);
+  font-size: var(--rg-font-size-meta);
+}
+
+/* Pagination nav buttons: first / prev / next / last */
+.rg-grid .border-t.border-grey-100.bg-white button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--rg-control-height);
+  min-width: var(--rg-control-height);
+  padding: 0 var(--rg-control-padding-x);
+  background-color: var(--rg-bg-control) !important;
+  border: var(--rg-border-width) solid var(--rg-border-strong) !important;
+  border-radius: var(--rg-radius-sm) !important;
+  color: var(--rg-text-secondary) !important;
+  box-shadow: var(--rg-shadow-sm);
+  font-size: var(--rg-font-size-meta);
+  transition:
+    background-color var(--rg-motion-fast) var(--rg-motion-ease),
+    border-color var(--rg-motion-fast) var(--rg-motion-ease),
+    color var(--rg-motion-fast) var(--rg-motion-ease);
+}
+.rg-grid .border-t.border-grey-100.bg-white button:hover:not(:disabled) {
+  background-color: var(--rg-state-hover-bg) !important;
+  border-color: var(--rg-border-strong) !important;
+  color: var(--rg-text-primary) !important;
+}
+.rg-grid .border-t.border-grey-100.bg-white button:disabled {
+  background-color: var(--rg-bg-surface-subtle) !important;
+  border-color: var(--rg-border-divider) !important;
+  color: var(--rg-text-placeholder) !important;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* ─────────────────────────────────────────────────────────
+   10b. ROWS-PER-PAGE TRIGGER BUTTON
+   ───────────────────────────────────────────────────────── */
+/* The dropdown trigger button sits inside the toolbar but is NOT a PrimaryButton.
+   Target it via its unique min-w class to avoid conflicting with nav buttons. */
+.rg-grid .border-t.border-grey-100.bg-white button.min-w-\[52px\] {
+  background-color: var(--rg-bg-control) !important;
+  border: var(--rg-border-width) solid var(--rg-border-strong) !important;
+  border-radius: var(--rg-radius-sm) !important;
+  color: var(--rg-text-secondary) !important;
+  font-size: var(--rg-font-size-meta);
+  height: var(--rg-control-height);
+}
+.rg-grid .border-t.border-grey-100.bg-white button.min-w-\[52px\]:hover {
+  background-color: var(--rg-state-hover-bg) !important;
+  border-color: var(--rg-border-strong) !important;
+  color: var(--rg-text-primary) !important;
+}
+/* ChevronDown icon inside the trigger */
+.rg-grid .border-t.border-grey-100.bg-white button.min-w-\[52px\] svg {
+  color: var(--rg-text-subtle) !important;
+}
+
+/* ─────────────────────────────────────────────────────────
+   11. ROWS-PER-PAGE DROPDOWN
+   ───────────────────────────────────────────────────────── */
+/* Dropdown panel (portal — rounded-xl + shadow-xl + py-1) */
+.rg-grid .rounded-xl.shadow-xl.overflow-hidden.border {
+  background-color: var(--rg-bg-surface);
+  border-color: var(--rg-border-card) !important;
+  border-radius: var(--rg-radius-lg);
+  box-shadow: var(--rg-shadow-dropdown);
+}
+
+/* Dropdown option items */
+.rg-grid .rounded-xl.shadow-xl.overflow-hidden.border .px-3 {
+  font-size: var(--rg-font-size-caption);
+  color: var(--rg-text-secondary);
+}
+.rg-grid .rounded-xl.shadow-xl.overflow-hidden.border .text-primary-500 {
+  background-color: var(--rg-bg-chip);
+  color: var(--rg-icon-active);
+}
+.rg-grid
+  .rounded-xl.shadow-xl.overflow-hidden.border
+  .hover\:bg-white-200:hover {
+  background-color: var(--rg-state-hover-bg);
+}
+
+/* ─────────────────────────────────────────────────────────
+   12. FILTER POPOVER
+   ───────────────────────────────────────────────────────── */
+/* Popover container (portal — shadow-xl + p-4 + rounded-xl) */
+.rg-grid .rounded-xl.shadow-xl.border.border-grey-100.p-4 {
+  background-color: var(--rg-bg-surface);
+  border-color: var(--rg-border-card) !important;
+  border-radius: var(--rg-radius-lg);
+  box-shadow: var(--rg-shadow-dropdown);
+  padding: 14px !important;
+}
+
+/* Popover title */
+.rg-grid
+  .rounded-xl.shadow-xl.border.border-grey-100.p-4
+  .text-xs.font-semibold {
+  font-size: var(--rg-font-size-caption);
+  font-weight: var(--rg-font-weight-label);
+  color: var(--rg-text-muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* Filter item hover rows */
+.rg-grid .rounded-xl.shadow-xl.border.border-grey-100.p-4 label {
+  border-radius: var(--rg-radius-sm);
+  transition: background-color var(--rg-motion-fast) var(--rg-motion-ease);
+}
+.rg-grid .rounded-xl.shadow-xl.border.border-grey-100.p-4 label:hover {
+  background-color: var(--rg-state-hover-bg);
+}
+.rg-grid .rounded-xl.shadow-xl.border.border-grey-100.p-4 label span.text-sm {
+  font-size: var(--rg-font-size-body);
+  color: var(--rg-text-secondary);
+}
+
+/* Popover divider */
+.rg-grid .h-px.bg-grey-100 {
+  background-color: var(--rg-border-divider);
+}
+
+/* ─────────────────────────────────────────────────────────
+   13. EMPTY STATE
+   ───────────────────────────────────────────────────────── */
+.rg-grid tbody td.py-16 {
+  padding-top: 56px;
+  padding-bottom: 56px;
+}
+.rg-grid tbody td.py-16 .text-grey-200 {
+  color: var(--rg-border-strong);
+}
+.rg-grid tbody td.py-16 p.text-grey-300 {
+  color: var(--rg-text-muted);
+  font-size: var(--rg-font-size-body);
+}
+.rg-grid tbody td.py-16 p.text-grey-200 {
+  color: var(--rg-text-subtle);
+  font-size: var(--rg-font-size-caption);
+}
+
+/* ─────────────────────────────────────────────────────────
+   14. SCOPED SCROLLBAR (webkit)
+   ───────────────────────────────────────────────────────── */
+.rg-grid ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+  background-color: transparent;
+}
+.rg-grid ::-webkit-scrollbar-track {
+  background-color: var(--rg-bg-surface-subtle);
+  border-radius: 99px;
+}
+.rg-grid ::-webkit-scrollbar-thumb {
+  background-color: var(--rg-border-strong);
+  border-radius: 99px;
+}
+.rg-grid ::-webkit-scrollbar-thumb:hover {
+  background-color: var(--rg-text-subtle);
+}
+.rg-grid ::-webkit-scrollbar-corner {
+  background-color: transparent;
+}
+
+/* ─────────────────────────────────────────────────────────
+   15. THEME SWITCH  (pill-style toggle with sliding thumb)
+   ───────────────────────────────────────────────────────── */
+
+/* Outer pill button */
+.rg-grid .rg-theme-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  flex-shrink: 0;
+  border-radius: var(--rg-radius-pill);
+  border: 1px solid var(--rg-border-strong);
+  background-color: var(--rg-bg-control);
+  color: var(--rg-text-muted);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--rg-motion-fast) var(--rg-motion-ease),
+    border-color var(--rg-motion-fast) var(--rg-motion-ease),
+    color var(--rg-motion-fast) var(--rg-motion-ease);
+}
+.rg-grid .rg-theme-switch:hover {
+  border-color: var(--rg-focus-border);
+  color: var(--rg-text-secondary);
+}
+.rg-grid .rg-theme-switch:focus-visible {
+  outline: none;
+  border-color: var(--rg-focus-border);
+  box-shadow: var(--rg-focus-ring-shadow);
+}
+
+/* Track */
+.rg-grid .rg-switch-track {
+  display: block; /* ensure block sizing works on <span> */
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: var(--rg-radius-pill);
+  background-color: var(--rg-border-strong);
+  flex-shrink: 0;
+  transition: background-color 200ms var(--rg-motion-ease);
+}
+.rg-grid .rg-theme-switch[aria-checked="true"] .rg-switch-track {
+  background-color: var(--rg-icon-active);
+}
+
+/* Thumb */
+.rg-grid .rg-switch-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background-color: var(--rg-bg-canvas);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  transition:
+    transform 200ms var(--rg-motion-ease),
+    background-color 200ms;
+}
+.rg-grid .rg-theme-switch[aria-checked="true"] .rg-switch-thumb {
+  transform: translateX(16px);
+}
+
+/* Sun icon — always warm tint */
+.rg-grid .rg-theme-switch svg:first-of-type {
+  color: var(--rg-status-warning-text);
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+/* Moon icon — dim in light mode, accent in dark */
+.rg-grid .rg-theme-switch svg:last-of-type {
+  color: var(--rg-icon-muted);
+  pointer-events: none;
+  flex-shrink: 0;
+  transition: color var(--rg-motion-fast) var(--rg-motion-ease);
+}
+.rg-grid .rg-theme-switch[aria-checked="true"] svg:last-of-type {
+  color: var(--rg-icon-active);
+}
+
+/* ─────────────────────────────────────────────────────────
+   16. DARK THEME TOKENS
+   Triggered by:
+     • .rg-theme-dark on the grid itself (component-level)
+     • .rg-theme-dark ancestor  (wrapper pattern)
+     • html.dark ancestor  (global Tailwind dark mode)
+   ───────────────────────────────────────────────────────── */
+.rg-grid.rg-theme-dark,
+.rg-theme-dark .rg-grid,
+html.dark .rg-grid {
+  --rg-bg-canvas: #0b1220;
+  --rg-bg-surface: #0f172a;
+  --rg-bg-surface-subtle: #111b2e;
+  --rg-bg-row-alt: #0f1b30;
+  --rg-bg-row-hover: #162033;
+  --rg-bg-input: #111b2e;
+  --rg-bg-toolbar: #0f172a;
+  --rg-bg-chip: #13242a;
+  --rg-bg-chip-hover: rgba(255, 255, 255, 0.08);
+  --rg-bg-control: #0f172a;
+
+  --rg-border-card: #1f2d40;
+  --rg-border-subtle: #1f2a37;
+  --rg-border-strong: #273244;
+  --rg-border-divider: #1b2633;
+
+  --rg-text-primary: #e5e7eb;
+  --rg-text-secondary: #cbd5e1;
+  --rg-text-muted: #94a3b8;
+  --rg-text-subtle: #7b8796;
+  --rg-text-placeholder: #506070;
+  --rg-text-inverse: #0b1220;
+
+  --rg-icon-muted: #8a99ab;
+  --rg-icon-active: #9fb9bf;
+
+  --rg-state-hover-bg: #162033;
+  --rg-state-active-bg: #1a2536;
+  --rg-bg-selected: #102535;
+  --rg-focus-border: #8ca7aa;
+  --rg-focus-ring: rgba(148, 175, 181, 0.2);
+
+  --rg-status-success-bg: #123029;
+  --rg-status-success-border: #1a463b;
+  --rg-status-success-text: #7cc9b3;
+  --rg-status-warning-bg: #2a2214;
+  --rg-status-warning-border: #3d2f16;
+  --rg-status-warning-text: #e3b66d;
+  --rg-status-danger-bg: #2a1717;
+  --rg-status-danger-border: #3f2323;
+  --rg-status-danger-text: #e1a1a1;
+  --rg-status-info-bg: #0f1f35;
+  --rg-status-info-border: #1a3055;
+  --rg-status-info-text: #7bb0e0;
+  --rg-status-neutral-bg: #141e2d;
+  --rg-status-neutral-border: #1f2d40;
+  --rg-status-neutral-text: #8a99ab;
+
+  --rg-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.5);
+  --rg-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --rg-shadow-dropdown:
+    0 8px 24px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --rg-input-inset: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+  --rg-header-shadow: 0 1px 0 var(--rg-border-subtle);
+  --rg-col-divider-shadow: inset 1px 0 0 var(--rg-border-divider);
+  --rg-focus-ring-shadow: 0 0 0 3px var(--rg-focus-ring);
+}
+
+/* ─────────────────────────────────────────────────────────
+   16. LIGHT THEME TOKENS  (explicit opt-in via .rg-theme-light)
+   ───────────────────────────────────────────────────────── */
+.rg-grid.rg-theme-light,
+.rg-theme-light .rg-grid {
+  /* Mirrors ALL default tokens — complete explicit override for clarity */
+
+  /* Surface colors */
+  --rg-bg-canvas: #ffffff;
+  --rg-bg-surface: #ffffff;
+  --rg-bg-surface-subtle: #f7f8fa;
+  --rg-bg-row-alt: #fafbfc;
+  --rg-bg-row-hover: #f1f4f8;
+  --rg-bg-input: #f7f8fa;
+  --rg-bg-toolbar: #f7f8fa;
+  --rg-bg-chip: #edf2f3;
+  --rg-bg-chip-hover: rgba(0, 0, 0, 0.06);
+  --rg-bg-control: #ffffff;
+  --rg-bg-selected: #e6f0f2;
+
+  /* Border colors */
+  --rg-border-card: #e0e5eb;
+  --rg-border-subtle: #e8ecf0;
+  --rg-border-strong: #d8dfe8;
+  --rg-border-divider: #eef1f6;
+
+  /* Text colors */
+  --rg-text-primary: #18202c;
+  --rg-text-secondary: #364050;
+  --rg-text-muted: #6b7a8d;
+  --rg-text-subtle: #95a0ad;
+  --rg-text-placeholder: #aab3bc;
+  --rg-text-inverse: #ffffff;
+
+  /* Icon colors */
+  --rg-icon-muted: #a2abbb;
+  --rg-icon-active: #4a6f74;
+
+  /* State colors */
+  --rg-state-hover-bg: #f1f4f8;
+  --rg-state-active-bg: #eaedf3;
+  --rg-focus-border: #8aabb0;
+  --rg-focus-ring: rgba(79, 130, 135, 0.14);
+
+  /* Status — success */
+  --rg-status-success-bg: #edf7f2;
+  --rg-status-success-border: #c5e5d5;
+  --rg-status-success-text: #1c6b50;
+  /* Status — warning */
+  --rg-status-warning-bg: #fdf4e5;
+  --rg-status-warning-border: #edd9a8;
+  --rg-status-warning-text: #8c601a;
+  /* Status — danger */
+  --rg-status-danger-bg: #fbeaea;
+  --rg-status-danger-border: #ebbebe;
+  --rg-status-danger-text: #8c2e2e;
+  /* Status — info */
+  --rg-status-info-bg: #e7f1fc;
+  --rg-status-info-border: #b8d4f2;
+  --rg-status-info-text: #1a5998;
+  /* Status — neutral */
+  --rg-status-neutral-bg: #f2f4f7;
+  --rg-status-neutral-border: #dde2ea;
+  --rg-status-neutral-text: #505e72;
+
+  /* Shadows */
+  --rg-shadow-card:
+    0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.04);
+  --rg-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --rg-shadow-dropdown:
+    0 6px 20px rgba(16, 24, 40, 0.1), 0 2px 6px rgba(16, 24, 40, 0.06);
+  --rg-input-inset: inset 0 1px 0 rgba(16, 24, 40, 0.03);
+
+  /* Composite tokens */
+  --rg-header-shadow: 0 1px 0 var(--rg-border-subtle);
+  --rg-col-divider-shadow: inset 1px 0 0 var(--rg-border-divider);
+  --rg-focus-ring-shadow: 0 0 0 3px var(--rg-focus-ring);
+}

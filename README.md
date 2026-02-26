@@ -1,6 +1,6 @@
 # @rg-grid/rg-grid
 
-**RGGrid** — a production-grade, feature-rich React data grid with sorting, filtering, pagination, column resizing, and drag-and-drop column reordering.
+**RGGrid** — a production-grade, feature-rich React data grid with sorting, filtering, pagination, column resizing, drag-and-drop column reordering, and a fully token-based enterprise design system with built-in light and dark theme support.
 
 ## Features
 
@@ -13,6 +13,11 @@
 - **Column Reordering** — Drag column headers to reorder; drag outside to hide
 - **Loading Skeletons** — Animated placeholder rows during data fetch
 - **Fully Typed** — TypeScript generics throughout; ships with `.d.ts` declarations
+- **Token-based Design System** — 60+ semantic CSS variables; fully customizable without touching component code
+- **Light & Dark Themes** — Opt-in via `.rg-theme-light` / `.rg-theme-dark` — zero media-query coupling
+- **`DarkLightModeSwitch`** — Standalone exportable toggle component; use it anywhere in your app, independently of the table
+- **Status Badge Pills** — Built-in semantic variants: `success`, `warning`, `danger`, `info`, `neutral`
+- **Zero global CSS leakage** — Every selector is scoped under `.rg-grid`
 
 ## Installation
 
@@ -70,20 +75,228 @@ export default function Page() {
 }
 ```
 
+## Theming
+
+RGGrid ships with an explicit opt-in theme system. Add the class alongside `rg-grid` on the wrapper element that your app controls, or on any ancestor:
+
+```tsx
+// Light theme (explicit — mirrors the default)
+<div className="rg-theme-light">
+  <RGGrid ... />
+</div>
+
+// Dark theme
+<div className="rg-theme-dark">
+  <RGGrid ... />
+</div>
+```
+
+Themes work by **overriding scoped CSS variables** — no media queries, no global overrides. You can switch themes at runtime by toggling the class.
+
+### Disabling the built-in toggle
+
+Pass `showThemeSwitch={false}` when you want to control the theme externally. This prop does two things:
+
+1. **Hides the pill toggle** inside the table toolbar.
+2. **Stops reading `localStorage`** — the component no longer picks up a previously persisted theme. The wrapper class becomes the sole source of truth.
+
+```tsx
+// Always light — ignores any previously saved localStorage value
+<div className="rg-theme-light">
+  <RGGrid data={data} columns={columns} showThemeSwitch={false} />
+</div>
+
+// Always dark
+<div className="rg-theme-dark">
+  <RGGrid data={data} columns={columns} showThemeSwitch={false} />
+</div>
+```
+
+> **Why the wrapper class is respected:** When `showThemeSwitch={false}`, the component renders as `<div class="rg-grid">` (no `rg-theme-*` on itself), so the ancestor's `.rg-theme-light .rg-grid` or `.rg-theme-dark .rg-grid` CSS rule applies without conflict.
+
+You can switch the theme at runtime simply by toggling the class on the wrapper element via JavaScript or React state — no prop change needed on `RGGrid` itself.
+
+#### Pairing with `DarkLightModeSwitch` in a header
+
+Use the standalone component anywhere in your layout alongside `showThemeSwitch={false}`:
+
+```tsx
+import { DarkLightModeSwitch, RGGrid } from "@rg-grid/rg-grid";
+
+export default function Page() {
+  return (
+    <>
+      <header>
+        <DarkLightModeSwitch /> {/* manages html.dark and localStorage */}
+      </header>
+      {/* html.dark is set by DarkLightModeSwitch, which the grid reads via CSS */}
+      <RGGrid data={data} columns={columns} showThemeSwitch={false} />
+    </>
+  );
+}
+```
+
+## Design Tokens
+
+Every visual property is driven by a CSS custom property scoped under `.rg-grid`. Override any token on the `.rg-grid` wrapper (or an ancestor that contains it) to customise without forking the component.
+
+```css
+/* Example: brand colours and tighter row density */
+.rg-grid {
+  --rg-icon-active: #6366f1; /* indigo accent */
+  --rg-focus-border: #818cf8;
+  --rg-focus-ring: rgba(99, 102, 241, 0.18);
+  --rg-cell-padding-y: 10px; /* tighter rows */
+  --rg-bg-row-hover: #f0f0ff;
+}
+```
+
+### Token reference
+
+#### Surface & Background
+
+| Token                    | Default (light) | Description                       |
+| ------------------------ | --------------- | --------------------------------- |
+| `--rg-bg-canvas`         | `#ffffff`       | Outermost container background    |
+| `--rg-bg-surface`        | `#ffffff`       | Table and popover surface         |
+| `--rg-bg-surface-subtle` | `#f7f8fa`       | Header row and toolbar background |
+| `--rg-bg-row-alt`        | `#fafbfc`       | Zebra stripe (even rows)          |
+| `--rg-bg-row-hover`      | `#f1f4f8`       | Row hover background              |
+| `--rg-bg-input`          | `#f7f8fa`       | Search input background           |
+| `--rg-bg-toolbar`        | `#f7f8fa`       | Pagination bar background         |
+| `--rg-bg-chip`           | `#edf2f3`       | Active filter chip background     |
+| `--rg-bg-control`        | `#ffffff`       | Pagination button background      |
+| `--rg-bg-selected`       | `#e6f0f2`       | Drag-over column / selected state |
+
+#### Typography
+
+| Token                     | Default  | Description                               |
+| ------------------------- | -------- | ----------------------------------------- |
+| `--rg-font-size-header`   | `12px`   | Column header label size                  |
+| `--rg-font-size-body`     | `13.5px` | Cell body text size                       |
+| `--rg-font-size-caption`  | `11.5px` | Chips, badge pills, popover titles        |
+| `--rg-font-size-meta`     | `11px`   | Pagination counts and labels              |
+| `--rg-font-weight-header` | `500`    | Column header weight                      |
+| `--rg-font-weight-body`   | `400`    | Cell text weight                          |
+| `--rg-cell-padding-x`     | `16px`   | Cell horizontal padding                   |
+| `--rg-cell-padding-y`     | `15px`   | Cell vertical padding (~52 px row height) |
+
+#### Text Colors
+
+| Token                   | Default   | Description                       |
+| ----------------------- | --------- | --------------------------------- |
+| `--rg-text-primary`     | `#18202c` | Primary body text                 |
+| `--rg-text-secondary`   | `#364050` | Default cell text                 |
+| `--rg-text-muted`       | `#6b7a8d` | Column headers, pagination counts |
+| `--rg-text-subtle`      | `#95a0ad` | Placeholder, de-emphasised text   |
+| `--rg-text-placeholder` | `#aab3bc` | Input placeholder                 |
+
+#### Borders & Shadows
+
+| Token                  | Default      | Description              |
+| ---------------------- | ------------ | ------------------------ |
+| `--rg-border-card`     | `#e0e5eb`    | Outer table card border  |
+| `--rg-border-subtle`   | `#e8ecf0`    | Header bottom line       |
+| `--rg-border-strong`   | `#d8dfe8`    | Input and button borders |
+| `--rg-border-divider`  | `#eef1f6`    | Row divider lines        |
+| `--rg-shadow-card`     | soft 2-layer | Table card outer shadow  |
+| `--rg-shadow-dropdown` | elevated     | Dropdowns and popovers   |
+
+#### Accent & State
+
+| Token               | Default                 | Description                              |
+| ------------------- | ----------------------- | ---------------------------------------- |
+| `--rg-icon-active`  | `#4a6f74`               | Active sort/filter icon, checkbox accent |
+| `--rg-icon-muted`   | `#a2abbb`               | Inactive icon colour                     |
+| `--rg-focus-border` | `#8aabb0`               | Input focus border                       |
+| `--rg-focus-ring`   | `rgba(79,130,135,0.14)` | Input focus ring shadow colour           |
+
+#### Status Tokens
+
+Each status variant exposes three tokens:
+
+```
+--rg-status-{variant}-bg
+--rg-status-{variant}-border
+--rg-status-{variant}-text
+```
+
+Variants: `success` · `warning` · `danger` · `info` · `neutral`
+
+## Status Badge Pills
+
+Apply semantic pill styling to any element inside the grid using a `data-status` attribute or a utility class:
+
+```tsx
+// data-status attribute (recommended)
+<span data-status="success">Active</span>
+<span data-status="warning">Pending</span>
+<span data-status="danger">Overdue</span>
+<span data-status="info">Draft</span>
+<span data-status="neutral">Archived</span>
+
+// Class-based (also supported)
+<span className="rg-status success">Active</span>
+```
+
+Use these inside a `render` function on any column:
+
+```tsx
+const columns: Column<Order>[] = [
+  {
+    key: "status",
+    label: "Status",
+    render: (value) => <span data-status={value.toLowerCase()}>{value}</span>,
+  },
+];
+```
+
+## Standalone Components
+
+### `DarkLightModeSwitch`
+
+A pill-style light/dark mode toggle that can be used **anywhere in your app**, completely independently of `RGGrid`. It reads and writes the theme preference to `localStorage`, and toggles the `html.dark` class — keeping it in sync with any Tailwind `darkMode: 'class'` setup as well as the grid's built-in theme system.
+
+```tsx
+import "@rg-grid/rg-grid/styles.css";
+import { DarkLightModeSwitch } from "@rg-grid/rg-grid";
+
+export default function Header() {
+  return (
+    <header>
+      <span>My App</span>
+      <DarkLightModeSwitch />
+    </header>
+  );
+}
+```
+
+#### `DarkLightModeSwitchProps`
+
+| Prop         | Type                                 | Default      | Description                                         |
+| ------------ | ------------------------------------ | ------------ | --------------------------------------------------- |
+| `storageKey` | `string`                             | `'rg-theme'` | `localStorage` key used to persist the theme choice |
+| `onChange`   | `(theme: 'light' \| 'dark') => void` | —            | Called after the theme changes with the new value   |
+
+> **SSR / Next.js safe** — `localStorage` and `window` access is guarded, so the component hydrates without mismatch errors.
+
+---
+
 ## Props API (`RGGridProps`)
 
-| Prop                     | Type                           | Default                 | Description                                     |
-| ------------------------ | ------------------------------ | ----------------------- | ----------------------------------------------- |
-| `data`                   | `T[]`                          | `[]`                    | Array of row data objects                       |
-| `columns`                | `Column<T>[]`                  | `[]`                    | Column definitions (see below)                  |
-| `defaultPageSize`        | `number`                       | `10`                    | Initial rows per page                           |
-| `sortable`               | `boolean`                      | `true`                  | Enable/disable column sorting                   |
-| `resizable`              | `boolean`                      | `true`                  | Enable/disable column resizing                  |
-| `pagination`             | `boolean`                      | `true`                  | Show pagination controls                        |
-| `loading`                | `boolean`                      | `false`                 | Show skeleton rows                              |
-| `searchRightSideElement` | `ReactElement`                 | —                       | Element rendered to the right of the search box |
-| `handleRowClicked`       | `(row, index, router) => void` | —                       | Row click callback                              |
-| `storageKey`             | `string`                       | `'table_rows_per_page'` | localStorage key for persisted page size        |
+| Prop                     | Type                           | Default                 | Description                                                                                         |
+| ------------------------ | ------------------------------ | ----------------------- | --------------------------------------------------------------------------------------------------- |
+| `data`                   | `T[]`                          | `[]`                    | Array of row data objects                                                                           |
+| `columns`                | `Column<T>[]`                  | `[]`                    | Column definitions (see below)                                                                      |
+| `defaultPageSize`        | `number`                       | `10`                    | Initial rows per page                                                                               |
+| `sortable`               | `boolean`                      | `true`                  | Enable/disable column sorting                                                                       |
+| `resizable`              | `boolean`                      | `true`                  | Enable/disable column resizing                                                                      |
+| `pagination`             | `boolean`                      | `true`                  | Show pagination controls                                                                            |
+| `loading`                | `boolean`                      | `false`                 | Show skeleton rows                                                                                  |
+| `searchRightSideElement` | `ReactElement`                 | —                       | Element rendered to the right of the search box                                                     |
+| `handleRowClicked`       | `(row, index, router) => void` | —                       | Row click callback                                                                                  |
+| `storageKey`             | `string`                       | `'table_rows_per_page'` | localStorage key for persisted page size                                                            |
+| `showThemeSwitch`        | `boolean`                      | `true`                  | `false` hides the toggle **and** stops reading `localStorage` — the wrapper class governs the theme |
 
 ### Column definition
 
@@ -97,6 +310,7 @@ type Column<T> = {
   width?: number; // fixed pixel width
   minWidth?: number; // default: 80
   maxWidth?: number; // default: 500
+  align?: "left" | "center" | "right"; // cell text alignment; default: "left"
   render?: (value: any, row: T) => React.ReactNode;
 };
 ```
@@ -114,20 +328,23 @@ npm run dev         # start the Next.js demo at http://localhost:3000
 2. Run `npm run build:lib`
 3. Run `npm publish`
 
-## Legacy / backward compatibility
+## Exports
 
-Both imports are fully supported and refer to the same component:
+### Components
 
 ```ts
-import { RGGrid } from "@rg-grid/rg-grid"; // ✅ preferred
+import { RGGrid } from "@rg-grid/rg-grid"; // ✅ preferred table alias
 import { AdvancedTable } from "@rg-grid/rg-grid"; // ✅ legacy alias — kept for existing consumers
+import { DarkLightModeSwitch } from "@rg-grid/rg-grid"; // ✅ standalone theme toggle
 ```
 
-Types are similarly aliased:
+### Types
 
 ```ts
 import type { RGGridProps } from "@rg-grid/rg-grid"; // ✅ preferred
 import type { AdvancedTableProps } from "@rg-grid/rg-grid"; // ✅ legacy alias
+import type { Column } from "@rg-grid/rg-grid";
+import type { DarkLightModeSwitchProps } from "@rg-grid/rg-grid";
 ```
 
 ## Notes

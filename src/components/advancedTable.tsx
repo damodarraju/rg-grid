@@ -16,6 +16,7 @@ import PrimaryButton from "./button/primaryButton";
 import { Input } from "./input";
 import { createPortal } from "react-dom";
 import RowsPerPageDropdown from "./rowsPerPage";
+import { DarkLightModeSwitch } from "./darkLightModeSwitch";
 
 export type Column<T> = {
   key: keyof T | string;
@@ -26,6 +27,7 @@ export type Column<T> = {
   width?: number;
   minWidth?: number;
   maxWidth?: number;
+  align?: "left" | "center" | "right";
   render?: (value: any, row: T) => React.ReactNode;
 };
 
@@ -40,6 +42,10 @@ export type AdvancedTableProps<T> = {
   loading?: boolean;
   handleRowClicked?: (row: T, index: number, router: any) => void;
   storageKey?: string; // Optional custom storage key for rows per page
+  /** Show or hide the built-in light/dark mode toggle. Defaults to true.
+   *  Set to false when you control the theme externally via a wrapper:
+   *  <div className="rg-theme-dark"><RGGrid ... showThemeSwitch={false} /></div> */
+  showThemeSwitch?: boolean;
 };
 
 const DEFAULT_STORAGE_KEY = "table_rows_per_page";
@@ -105,7 +111,52 @@ export default function AdvancedTable<T extends Record<string, any>>({
   loading = false,
   handleRowClicked,
   storageKey = DEFAULT_STORAGE_KEY,
+  showThemeSwitch = true,
 }: AdvancedTableProps<T>) {
+  // Theme — SSR-safe: start with light, hydrate after first client paint.
+  //
+  // When showThemeSwitch={true}  → reads/writes localStorage; applies rg-theme-{theme}
+  //                                 directly on this wrapper.
+  // When showThemeSwitch={false} → does NOT read localStorage and does NOT apply
+  //                                 rg-theme-* to this wrapper, so the ancestor class
+  //                                 (e.g. <div className="rg-theme-light">) is respected.
+  //                                 For the detached portal we detect html.dark instead.
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+
+  useEffect(() => {
+    if (!showThemeSwitch) {
+      // External theme control: detect from the html element so the portal matches.
+      // Do NOT read localStorage — the wrapper class is the source of truth.
+      try {
+        const isDark = document.documentElement.classList.contains("dark");
+        setTheme(isDark ? "dark" : "light");
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    try {
+      const stored = localStorage.getItem("rg-theme") as
+        | "light"
+        | "dark"
+        | null;
+      const systemDark = window.matchMedia(
+        "(prefers-color-scheme: dark)",
+      ).matches;
+      const initial =
+        stored === "light" || stored === "dark"
+          ? stored
+          : systemDark
+            ? "dark"
+            : "light";
+      setTheme(initial);
+      document.documentElement.classList.toggle("dark", initial === "dark");
+    } catch {
+      // localStorage may be blocked — fall back to light
+    }
+  }, [showThemeSwitch]);
+
   // Framework-agnostic readiness flag — resolves after first client paint
   const [isRouterReady, setIsRouterReady] = useState(false);
   const safeColumns = Array.isArray(columns) ? columns : [];
@@ -597,7 +648,7 @@ export default function AdvancedTable<T extends Record<string, any>>({
   }, []);
 
   return (
-    <div className="rg-grid">
+    <div className={`rg-grid${showThemeSwitch ? ` rg-theme-${theme}` : ""}`}>
       <div ref={containerRef} className="w-full relative">
         {/* Search */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-3 mt-4">
@@ -618,6 +669,8 @@ export default function AdvancedTable<T extends Record<string, any>>({
               />
             </div>
             {searchRightSideElement}
+            {/* Theme switch — hidden when showThemeSwitch={false} */}
+            {showThemeSwitch && <DarkLightModeSwitch onChange={setTheme} />}
           </div>
         </div>
 
@@ -712,6 +765,12 @@ export default function AdvancedTable<T extends Record<string, any>>({
                             col.sortable !== false
                               ? "cursor-pointer select-none"
                               : ""
+                          } ${
+                            col.align === "center"
+                              ? "justify-center"
+                              : col.align === "right"
+                                ? "justify-end"
+                                : ""
                           }`}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -855,7 +914,13 @@ export default function AdvancedTable<T extends Record<string, any>>({
                         return (
                           <td
                             key={String(col.key)}
-                            className="px-4 py-3 text-sm text-dark-200 whitespace-nowrap overflow-hidden text-ellipsis"
+                            className={`px-4 py-3 text-sm whitespace-nowrap overflow-hidden text-ellipsis${
+                              col.align === "center"
+                                ? " text-center"
+                                : col.align === "right"
+                                  ? " text-right"
+                                  : " text-left"
+                            }`}
                           >
                             {(() => {
                               try {
@@ -975,7 +1040,7 @@ export default function AdvancedTable<T extends Record<string, any>>({
         {/* Filter Popover — rendered via portal; wrapped in .rg-grid to keep scoped styles */}
         {openFilterCol &&
           createPortal(
-            <div className="rg-grid">
+            <div className={`rg-grid rg-theme-${theme}`}>
               <div
                 ref={popoverRef}
                 className="absolute z-[9999] bg-white shadow-xl border border-grey-100 rounded-xl p-4"
