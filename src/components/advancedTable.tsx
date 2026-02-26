@@ -1,0 +1,1033 @@
+import React, { useState, useRef, useEffect, ReactElement } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  X,
+  ListFilter,
+  Tally1,
+  ChevronsRight,
+  ChevronsLeft,
+  Search,
+  SearchX,
+} from "lucide-react";
+import PrimaryButton from "./button/primaryButton";
+import { Input } from "./input";
+import { createPortal } from "react-dom";
+import RowsPerPageDropdown from "./rowsPerPage";
+
+export type Column<T> = {
+  key: keyof T | string;
+  label: string;
+  sortable?: boolean;
+  resizable?: boolean;
+  showFilter?: boolean;
+  width?: number;
+  minWidth?: number;
+  maxWidth?: number;
+  render?: (value: any, row: T) => React.ReactNode;
+};
+
+export type AdvancedTableProps<T> = {
+  data: T[];
+  columns: Column<T>[];
+  defaultPageSize?: number;
+  sortable?: boolean;
+  resizable?: boolean;
+  pagination?: boolean;
+  searchRightSideElement?: ReactElement;
+  loading?: boolean;
+  handleRowClicked?: (row: T, index: number, router: any) => void;
+  storageKey?: string; // Optional custom storage key for rows per page
+};
+
+const DEFAULT_STORAGE_KEY = "table_rows_per_page";
+
+// Helper: Get nested value safely
+const getValue = (obj: any, key: string): any => {
+  if (!obj || !key) return undefined;
+  return key.split(".").reduce((acc, part) => {
+    if (acc && typeof acc === "object" && part in acc) {
+      return acc[part];
+    }
+    return undefined;
+  }, obj);
+};
+
+// Helper: Flatten object for searching
+const flattenRow = (row: any): string =>
+  Object.entries(row)
+    .map(([_, v]) =>
+      typeof v === "object" && v !== null ? flattenRow(v) : String(v || ""),
+    )
+    .join(" ");
+
+// Helper: Get rows per page from localStorage (SSR-safe)
+const getStoredRowsPerPage = (
+  storageKey: string,
+  defaultValue: number,
+): number | "all" => {
+  if (typeof window === "undefined") return defaultValue;
+  try {
+    const stored = localStorage.getItem(storageKey);
+    if (stored === "all") return "all";
+    if (stored) {
+      const parsed = parseInt(stored, 10);
+      if (!isNaN(parsed) && parsed > 0) return parsed;
+    }
+  } catch {
+    // localStorage may be blocked (private mode, etc.) — fall back silently
+  }
+  return defaultValue;
+};
+
+// Helper: Get URL params
+const getUrlParams = () => {
+  if (typeof window === "undefined") return { page: null, pageSize: null };
+  const params = new URLSearchParams(window.location.search);
+  const page = params.get("page");
+  const pageSize = params.get("pageSize");
+  return {
+    page: page ? parseInt(page, 10) : null,
+    pageSize: pageSize ? parseInt(pageSize, 10) : null,
+  };
+};
+
+export default function AdvancedTable<T extends Record<string, any>>({
+  data = [],
+  columns = [],
+  defaultPageSize = 10,
+  sortable = true,
+  resizable = true,
+  pagination = true,
+  searchRightSideElement,
+  loading = false,
+  handleRowClicked,
+  storageKey = DEFAULT_STORAGE_KEY,
+}: AdvancedTableProps<T>) {
+  // Framework-agnostic readiness flag — resolves after first client paint
+  const [isRouterReady, setIsRouterReady] = useState(false);
+  const safeColumns = Array.isArray(columns) ? columns : [];
+  const safeData = Array.isArray(data) ? data : [];
+
+  // Get initial page and pageSize from URL or localStorage
+  const urlParams = getUrlParams();
+  const storedRowsPerPage = getStoredRowsPerPage(storageKey, defaultPageSize);
+
+  const initialPage = urlParams.page && urlParams.page > 0 ? urlParams.page : 1;
+  const initialPageSize =
+    urlParams.pageSize && urlParams.pageSize > 0
+      ? urlParams.pageSize
+      : storedRowsPerPage;
+
+  const [sortConfig, setSortConfig] = useState<{
+    key: string;
+    direction: "asc" | "desc";
+  }>({
+    key: "",
+    direction: "asc",
+  });
+  const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
+  const [originalColumnWidths, setOriginalColumnWidths] = useState<
+    Record<string, number>
+  >({});
+  const [columnOrder, setColumnOrder] = useState<string[]>([]);
+  const [currentPage, setCurrentPage] = useState(initialPage);
+  const [rowsPerPage, setRowsPerPage] = useState<number | "all">(
+    initialPageSize,
+  );
+  const [searchTerm, setSearchTerm] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLDivElement>(null);
+  const isInitialMount = useRef(true);
+  const isUserAction = useRef(false); // Track user-initiated changes
+  const draggedColumn = useRef<string | null>(null);
+  const dragOverColumn = useRef<string | null>(null);
+  const isDragging = useRef(false);
+
+  const [activeFilters, setActiveFilters] = useState<Record<string, string[]>>(
+    {},
+  );
+  const [openFilterCol, setOpenFilterCol] = useState<string | null>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [popoverPosition, setPopoverPosition] = useState<{
+    top: number;
+    left: number;
+  }>({
+    top: 0,
+    left: 0,
+  });
+
+  // Mark component as ready on first client paint (replaces router.isReady)
+  useEffect(() => {
+    setIsRouterReady(true);
+  }, []);
+
+  // Sync state with URL on browser back/forward navigation
+  useEffect(() => {
+    if (!isRouterReady) return;
+
+    const handlePopState = () => {
+      const urlParams = getUrlParams();
+      const newPage = urlParams.page && urlParams.page > 0 ? urlParams.page : 1;
+      const newPageSize =
+        urlParams.pageSize && urlParams.pageSize > 0
+          ? urlParams.pageSize
+          : storedRowsPerPage;
+
+      if (newPage !== currentPage) setCurrentPage(newPage);
+      if (newPageSize !== rowsPerPage) setRowsPerPage(newPageSize);
+    };
+
+    // Initial sync from URL params (only on mount)
+    if (isInitialMount.current) {
+      const params = new URLSearchParams(
+        typeof window !== "undefined" ? window.location.search : "",
+      );
+      const urlPage = params.get("page")
+        ? parseInt(params.get("page")!, 10)
+        : null;
+      const urlPageSize = params.get("pageSize")
+        ? parseInt(params.get("pageSize")!, 10)
+        : null;
+
+      if (urlPage && urlPage > 0 && urlPage !== currentPage) {
+        setCurrentPage(urlPage);
+      }
+      if (urlPageSize && urlPageSize > 0 && urlPageSize !== rowsPerPage) {
+        setRowsPerPage(urlPageSize);
+      }
+    }
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [isRouterReady]);
+
+  // Update URL when page or pageSize changes (only for user actions)
+  useEffect(() => {
+    if (
+      !isRouterReady ||
+      isInitialMount.current ||
+      loading ||
+      !isUserAction.current
+    ) {
+      isInitialMount.current = false;
+      return;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const targetPage = String(currentPage);
+    const targetPageSize = rowsPerPage !== "all" ? String(rowsPerPage) : null;
+
+    // Check if URL update is needed
+    const pageMatches = params.get("page") === targetPage;
+    const pageSizeMatches =
+      rowsPerPage === "all"
+        ? !params.get("pageSize")
+        : params.get("pageSize") === targetPageSize;
+
+    if (pageMatches && pageSizeMatches) {
+      isUserAction.current = false;
+      return;
+    }
+
+    if (rowsPerPage !== "all") {
+      params.set("page", targetPage);
+      params.set("pageSize", targetPageSize!);
+    } else {
+      params.delete("page");
+      params.delete("pageSize");
+    }
+
+    const newUrl =
+      window.location.pathname +
+      (params.toString() ? `?${params.toString()}` : "") +
+      window.location.hash;
+
+    window.history.replaceState(window.history.state, "", newUrl);
+
+    isUserAction.current = false;
+  }, [currentPage, rowsPerPage, isRouterReady, loading]);
+
+  // Handle row click
+  const handleRowClick = (row: T, index: number) => {
+    if (handleRowClicked) {
+      handleRowClicked(row, index, null);
+    }
+  };
+
+  // Initialize column widths and order
+  useEffect(() => {
+    if (safeColumns.length === 0 || !containerRef.current) return;
+    const containerWidth = containerRef.current.offsetWidth;
+
+    const fixedWidthTotal = safeColumns.reduce(
+      (sum, col) => sum + (col.width || 0),
+      0,
+    );
+    const flexibleColumns = safeColumns.filter((col) => !col.width);
+    const flexibleWidth =
+      flexibleColumns.length > 0
+        ? (containerWidth - fixedWidthTotal) / flexibleColumns.length
+        : 0;
+
+    const initialWidths: Record<string, number> = {};
+    safeColumns.forEach((col) => {
+      const min = col.minWidth || 80;
+      initialWidths[String(col.key)] = Math.max(
+        col.width || flexibleWidth || 150,
+        min,
+      );
+    });
+    setColumnWidths(initialWidths);
+    setOriginalColumnWidths(initialWidths);
+
+    // Initialize column order
+    setColumnOrder(safeColumns.map((col) => String(col.key)));
+  }, [safeColumns]);
+
+  // Get ordered columns
+  const orderedColumns =
+    columnOrder.length > 0
+      ? (columnOrder
+          .map((key) => safeColumns.find((col) => String(col.key) === key))
+          .filter(Boolean) as Column<T>[])
+      : safeColumns;
+
+  // Sorting
+  const handleSort = (colKey: string) => {
+    if (!sortable) return;
+    const direction =
+      sortConfig.key === colKey && sortConfig.direction === "asc"
+        ? "desc"
+        : "asc";
+    setSortConfig({ key: colKey, direction });
+  };
+
+  const sortedData = [...safeData].sort((a, b) => {
+    if (!sortConfig.key) return 0;
+    const valA = getValue(a, sortConfig.key) ?? "";
+    const valB = getValue(b, sortConfig.key) ?? "";
+    return (
+      String(valA).localeCompare(String(valB), undefined, {
+        numeric: true,
+      }) * (sortConfig.direction === "asc" ? 1 : -1)
+    );
+  });
+
+  // Filtering
+  const filteredData = sortedData.filter((row) =>
+    Object.keys(activeFilters).every((filterKey) => {
+      const selectedValues = activeFilters[filterKey];
+      if (!selectedValues?.length) return true;
+
+      const rowValue = getValue(row, filterKey);
+
+      if (Array.isArray(rowValue)) {
+        return rowValue.some((item) =>
+          selectedValues.includes(item?.name || item),
+        );
+      }
+      return selectedValues.includes(String(rowValue));
+    }),
+  );
+
+  // Searching
+  const searchedData = filteredData.filter((row) =>
+    flattenRow(row).toLowerCase().includes(searchTerm.toLowerCase()),
+  );
+
+  // Pagination bounds
+  useEffect(() => {
+    if (rowsPerPage === "all" || loading || searchedData.length === 0) return;
+
+    const maxPage = Math.ceil(searchedData.length / rowsPerPage) || 1;
+    if (currentPage > maxPage) {
+      isUserAction.current = false; // Not a user action
+      setCurrentPage(maxPage);
+    }
+  }, [searchedData, rowsPerPage, currentPage, loading]);
+
+  const startIndex =
+    (currentPage - 1) *
+    (rowsPerPage === "all" ? searchedData.length : rowsPerPage);
+  const effectiveRowsPerPage =
+    rowsPerPage === "all" ? searchedData.length : rowsPerPage;
+
+  const paginatedData = pagination
+    ? searchedData.slice(startIndex, startIndex + effectiveRowsPerPage)
+    : searchedData;
+
+  // Resize column
+  const handleResize = (
+    colKey: string,
+    e: React.MouseEvent,
+    minWidth = 80,
+    maxWidth = 500,
+  ) => {
+    if (!resizable) return;
+    const startX = e.clientX;
+    const currentWidth = columnWidths[colKey];
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      const deltaWidth = moveEvent.clientX - startX;
+      const newWidth = Math.min(
+        Math.max(currentWidth + deltaWidth, minWidth),
+        maxWidth,
+      );
+      setColumnWidths((prev) => ({ ...prev, [colKey]: newWidth }));
+    };
+
+    const handleMouseUp = () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+    };
+
+    document.addEventListener("mousemove", handleMouseMove);
+    document.addEventListener("mouseup", handleMouseUp);
+  };
+
+  // Reset column width to original on double click
+  const handleResizeDoubleClick = (colKey: string) => {
+    if (!resizable) return;
+    setColumnWidths((prev) => ({
+      ...prev,
+      [colKey]: originalColumnWidths[colKey],
+    }));
+  };
+
+  const handleDragStart = (e: React.DragEvent, colKey: string) => {
+    // Don't start drag if clicking on resize handle or filter icon
+    const target = e.target as HTMLElement;
+
+    // Check if we're on the resize handle or any of its children
+    if (
+      target.hasAttribute("data-resize-handle") ||
+      target.closest("[data-resize-handle]") ||
+      target.hasAttribute("data-filter-icon") ||
+      target.closest("[data-filter-icon]")
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      return false;
+    }
+
+    draggedColumn.current = colKey;
+    isDragging.current = true;
+    e.dataTransfer.effectAllowed = "move";
+
+    // Make the drag image semi-transparent
+    const headerElement = e.currentTarget as HTMLElement;
+    headerElement.style.opacity = "0.5";
+  };
+
+  const handleDragOver = (e: React.DragEvent, colKey: string) => {
+    e.preventDefault();
+    if (!isDragging.current) return;
+    dragOverColumn.current = colKey;
+  };
+
+  const handleDrop = (e: React.DragEvent, targetColKey: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (!draggedColumn.current || draggedColumn.current === targetColKey) {
+      draggedColumn.current = null;
+      dragOverColumn.current = null;
+      isDragging.current = false;
+      return;
+    }
+
+    const newOrder = [...columnOrder];
+    const draggedIdx = newOrder.indexOf(draggedColumn.current);
+    const targetIdx = newOrder.indexOf(targetColKey);
+
+    // Remove dragged column and insert at target position
+    newOrder.splice(draggedIdx, 1);
+    newOrder.splice(targetIdx, 0, draggedColumn.current);
+
+    setColumnOrder(newOrder);
+    draggedColumn.current = null;
+    dragOverColumn.current = null;
+    isDragging.current = false;
+  };
+
+  const handleDragEnd = (e: React.DragEvent) => {
+    // Reset opacity
+    const headerElement = e.currentTarget as HTMLElement;
+    headerElement.style.opacity = "1";
+
+    // Don't immediately clear the refs - let the global drop handler do its job first
+    setTimeout(() => {
+      draggedColumn.current = null;
+      dragOverColumn.current = null;
+      isDragging.current = false;
+    }, 150);
+  };
+
+  // Filters
+  const toggleFilterValue = (filterKey: string, value: string) => {
+    setActiveFilters((prev) => {
+      const selected = prev[filterKey] || [];
+      return {
+        ...prev,
+        [filterKey]: selected.includes(value)
+          ? selected.filter((v) => v !== value)
+          : [...selected, value],
+      };
+    });
+  };
+
+  const handleSelectAll = (colKey: string, options: string[]) => {
+    const allSelected = (activeFilters[colKey] || []).length === options.length;
+    setActiveFilters((prev) => ({
+      ...prev,
+      [colKey]: allSelected ? [] : options,
+    }));
+  };
+
+  const getUniqueValues = (colKey: string): string[] => {
+    if (!safeData.length) return [];
+    const values = safeData.flatMap((row) => {
+      const value = getValue(row, colKey);
+      if (Array.isArray(value)) return value.map((v) => v?.name || String(v));
+      return value ? [String(value)] : [];
+    });
+    return [...new Set(values)];
+  };
+
+  const handleFilterIconClick = (
+    e: React.MouseEvent<SVGSVGElement, MouseEvent>,
+    colKey: string,
+  ) => {
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    setPopoverPosition({
+      top: rect.bottom + window.scrollY + 4,
+      left: rect.left + window.scrollX,
+    });
+    setOpenFilterCol(openFilterCol === colKey ? null : colKey);
+  };
+
+  const removeChip = (colKey: string, value: string) => {
+    setActiveFilters((prev) => ({
+      ...prev,
+      [colKey]: prev[colKey].filter((v) => v !== value),
+    }));
+  };
+
+  const clearAllFilters = () => {
+    setActiveFilters({});
+    isUserAction.current = true; // User action
+    setCurrentPage(1);
+  };
+
+  // Update setCurrentPage to track user actions
+  const handlePageChange = (newPage: number | ((prev: number) => number)) => {
+    isUserAction.current = true; // Mark as user action
+    setCurrentPage(newPage);
+  };
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        popoverRef.current &&
+        !popoverRef.current.contains(event.target as Node)
+      ) {
+        setOpenFilterCol(null);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  // Add global drop handler to catch drops outside table
+  useEffect(() => {
+    const handleGlobalDrop = (e: DragEvent) => {
+      e.preventDefault();
+
+      if (!tableRef.current || !draggedColumn.current || !isDragging.current) {
+        return;
+      }
+
+      const tableRect = tableRef.current.getBoundingClientRect();
+      const dropX = e.clientX;
+      const dropY = e.clientY;
+
+      const padding = 50; // Increased padding for easier removal
+      const isOutside =
+        dropX < tableRect.left - padding ||
+        dropX > tableRect.right + padding ||
+        dropY < tableRect.top - padding ||
+        dropY > tableRect.bottom + padding;
+
+      if (isOutside) {
+        const columnToRemove = draggedColumn.current;
+        setColumnOrder((prevOrder) => {
+          const newOrder = prevOrder.filter((key) => key !== columnToRemove);
+          return newOrder;
+        });
+
+        // Clean up
+        draggedColumn.current = null;
+        dragOverColumn.current = null;
+        isDragging.current = false;
+      }
+    };
+
+    const handleGlobalDragOver = (e: DragEvent) => {
+      if (isDragging.current) {
+        e.preventDefault();
+      }
+    };
+
+    document.addEventListener("drop", handleGlobalDrop, true); // Use capture phase
+    document.addEventListener("dragover", handleGlobalDragOver, true);
+
+    return () => {
+      document.removeEventListener("drop", handleGlobalDrop, true);
+      document.removeEventListener("dragover", handleGlobalDragOver, true);
+    };
+  }, []);
+
+  return (
+    <div className="rg-grid">
+      <div ref={containerRef} className="w-full relative">
+        {/* Search */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-3 mt-4">
+          <div className="flex items-center gap-3 w-full">
+            <div className="relative flex-auto max-w-sm">
+              <Search
+                size={15}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-grey-300 pointer-events-none"
+              />
+              <Input
+                placeholder="Search…"
+                className="pl-9 bg-white rounded-lg border border-grey-100 py-2 text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400"
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  isUserAction.current = true;
+                  setCurrentPage(1);
+                }}
+              />
+            </div>
+            {searchRightSideElement}
+          </div>
+        </div>
+
+        {/* Active Filter Chips */}
+        {Object.entries(activeFilters).some(
+          ([_, values]) => values.length > 0,
+        ) && (
+          <div className="flex flex-wrap gap-2 mb-3 items-center">
+            {Object.entries(activeFilters).map(([colKey, values]) =>
+              values.map((val) => (
+                <span
+                  key={`${colKey}-${val}`}
+                  className="inline-flex items-center gap-1.5 bg-primary-100 text-primary-600 border border-primary-200 px-2.5 py-0.5 rounded-full text-xs font-medium"
+                >
+                  <span>
+                    {safeColumns.find((c) => String(c.key) === colKey)?.label ||
+                      colKey}
+                    : {val}
+                  </span>
+                  <button
+                    aria-label={`Remove filter ${val}`}
+                    className="rounded-full hover:bg-primary-200 transition-colors p-0.5 cursor-pointer"
+                    onClick={() => removeChip(colKey, val)}
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              )),
+            )}
+            <button
+              onClick={clearAllFilters}
+              className="text-xs text-grey-300 hover:text-dark-300 font-medium transition-colors underline underline-offset-2 ml-1"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+
+        {/* Table Card: table + pagination unified */}
+        <div className="rounded-xl border border-grey-100 shadow-sm overflow-hidden">
+          <div ref={tableRef} className="w-full overflow-x-auto">
+            <table className="table-fixed w-full bg-white">
+              <colgroup>
+                {orderedColumns.map((col, idx) => {
+                  const baseWidth = columnWidths[col.key as string];
+                  if (idx === orderedColumns.length - 1) {
+                    return (
+                      <col
+                        key={String(col.key)}
+                        style={{
+                          width: "auto",
+                          minWidth: `${col.minWidth || 80}px`,
+                        }}
+                      />
+                    );
+                  }
+                  return (
+                    <col
+                      key={String(col.key)}
+                      style={{
+                        width: `${baseWidth}px`,
+                        minWidth: `${col.minWidth || 80}px`,
+                      }}
+                    />
+                  );
+                })}
+              </colgroup>
+              <thead className="sticky top-0 z-10">
+                <tr className="bg-white-200 text-left border-b border-grey-100">
+                  {orderedColumns.map((col) => (
+                    <th
+                      key={String(col.key)}
+                      className={`relative whitespace-nowrap overflow-hidden ${
+                        dragOverColumn.current === String(col.key) &&
+                        isDragging.current
+                          ? "bg-primary-100"
+                          : ""
+                      }`}
+                      style={{
+                        minWidth: `${col.minWidth || 80}px`,
+                        maxWidth: `${col.maxWidth || 500}px`,
+                      }}
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, String(col.key))}
+                      onDragOver={(e) => handleDragOver(e, String(col.key))}
+                      onDrop={(e) => handleDrop(e, String(col.key))}
+                      onDragEnd={handleDragEnd}
+                    >
+                      <div className="group flex justify-between items-center px-4 py-3 cursor-move">
+                        <div
+                          className={`flex items-center gap-1.5 truncate flex-1 min-w-0 ${
+                            col.sortable !== false
+                              ? "cursor-pointer select-none"
+                              : ""
+                          }`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (col.sortable !== false) {
+                              handleSort(String(col.key));
+                            }
+                          }}
+                        >
+                          <span className="truncate text-xs font-semibold text-grey-300 uppercase tracking-wider">
+                            {col.label}
+                          </span>
+                          {sortable && col.sortable !== false ? (
+                            sortConfig.key === String(col.key) ? (
+                              sortConfig.direction === "asc" ? (
+                                <ArrowUp
+                                  size={13}
+                                  className="text-primary-400 flex-shrink-0"
+                                />
+                              ) : (
+                                <ArrowDown
+                                  size={13}
+                                  className="text-primary-400 flex-shrink-0"
+                                />
+                              )
+                            ) : (
+                              <ArrowUp
+                                size={13}
+                                className="text-grey-200 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity duration-150"
+                              />
+                            )
+                          ) : null}
+                        </div>
+                        {col.showFilter && (
+                          <div
+                            data-filter-icon
+                            className="flex-shrink-0 mr-5 ml-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <ListFilter
+                              size={14}
+                              className={`cursor-pointer transition-colors ${
+                                (activeFilters[String(col.key)] || []).length >
+                                0
+                                  ? "text-primary-400"
+                                  : "text-grey-300 hover:text-dark-300"
+                              }`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleFilterIconClick(e, String(col.key));
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                      {col.resizable !== false && (
+                        <div
+                          data-resize-handle
+                          className="absolute top-0 right-0 h-full w-4 flex items-center justify-center cursor-col-resize z-10 hover:bg-grey-100 transition-colors"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleResize(
+                              String(col.key),
+                              e,
+                              col.minWidth || 80,
+                              col.maxWidth || 500,
+                            );
+                          }}
+                          onDoubleClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleResizeDoubleClick(String(col.key));
+                          }}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }}
+                          onDragStart={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }}
+                          title="Drag to resize · double-click to reset"
+                          draggable={false}
+                        >
+                          <Tally1
+                            size={16}
+                            className="text-grey-200 pointer-events-none"
+                          />
+                        </div>
+                      )}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-grey-100">
+                {loading ? (
+                  [...Array(effectiveRowsPerPage)].map((_, i) => (
+                    <tr key={`skeleton-${i}`} className="animate-pulse">
+                      {orderedColumns.map((_, idx) => (
+                        <td key={idx} className="px-4 py-3.5">
+                          <div
+                            className={`h-3.5 bg-grey-100 rounded-full ${
+                              idx % 4 === 0
+                                ? "w-2/5"
+                                : idx % 4 === 1
+                                  ? "w-3/4"
+                                  : idx % 4 === 2
+                                    ? "w-1/2"
+                                    : "w-2/3"
+                            }`}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                ) : paginatedData.length > 0 ? (
+                  paginatedData.map((row, rowIndex) => (
+                    <tr
+                      key={rowIndex}
+                      className={`bg-white transition-colors duration-100 hover:bg-white-150 ${
+                        handleRowClicked ? "cursor-pointer" : ""
+                      }`}
+                      onClick={() => handleRowClick(row, rowIndex)}
+                    >
+                      {orderedColumns.map((col) => {
+                        let value = getValue(row, String(col.key));
+                        if (Array.isArray(value)) {
+                          value = value
+                            .map((item) => item?.name || String(item))
+                            .join(", ");
+                        }
+                        if (
+                          value === undefined ||
+                          value === null ||
+                          value === ""
+                        ) {
+                          value = "-";
+                        }
+
+                        return (
+                          <td
+                            key={String(col.key)}
+                            className="px-4 py-3 text-sm text-dark-200 whitespace-nowrap overflow-hidden text-ellipsis"
+                          >
+                            {(() => {
+                              try {
+                                return col.render
+                                  ? col.render(value, row)
+                                  : value;
+                              } catch (e) {
+                                console.error("Render error:", e);
+                                return value || "-";
+                              }
+                            })()}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td
+                      colSpan={orderedColumns.length}
+                      className="py-16 text-center"
+                    >
+                      <div className="flex flex-col items-center gap-3">
+                        <SearchX
+                          size={40}
+                          strokeWidth={1.25}
+                          className="text-grey-200"
+                        />
+                        <div>
+                          <p className="text-sm font-medium text-grey-300">
+                            No results found
+                          </p>
+                          <p className="text-xs text-grey-200 mt-1">
+                            Try adjusting your search or filters
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Pagination */}
+          {pagination && (
+            <div className="bg-white border-t border-grey-100 px-5 py-3 flex flex-col sm:flex-row justify-end items-center gap-6">
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-grey-300 font-medium">
+                  Rows per page
+                </span>
+                <RowsPerPageDropdown
+                  value={rowsPerPage}
+                  totalRows={searchedData.length}
+                  storageKey={storageKey}
+                  onChange={(val) => {
+                    isUserAction.current = true;
+                    setRowsPerPage(val);
+                    setCurrentPage(1);
+                  }}
+                />
+              </div>
+              <div className="text-xs text-grey-300 font-medium tabular-nums">
+                {searchedData.length > 0
+                  ? rowsPerPage === "all"
+                    ? `All ${searchedData.length} results`
+                    : `${(currentPage - 1) * rowsPerPage + 1}–${Math.min(
+                        currentPage * rowsPerPage,
+                        searchedData.length,
+                      )} of ${searchedData.length}`
+                  : "0 results"}
+              </div>
+              {rowsPerPage !== "all" && (
+                <div className="flex items-center gap-1">
+                  <PrimaryButton
+                    disabled={currentPage === 1}
+                    onClick={() => handlePageChange(1)}
+                    className="!px-2 !py-1.5"
+                    icon={<ChevronsLeft size={15} />}
+                    text=""
+                  />
+                  <PrimaryButton
+                    disabled={currentPage === 1}
+                    onClick={() => handlePageChange((p) => p - 1)}
+                    className="!px-2 !py-1.5"
+                    icon={<ChevronLeft size={15} />}
+                    text=""
+                  />
+                  <span className="text-xs text-dark-200 font-medium px-2 tabular-nums">
+                    {currentPage} /{" "}
+                    {Math.ceil(searchedData.length / rowsPerPage) || 1}
+                  </span>
+                  <PrimaryButton
+                    disabled={currentPage * rowsPerPage >= searchedData.length}
+                    onClick={() => handlePageChange((p) => p + 1)}
+                    className="!px-2 !py-1.5"
+                    icon={<ChevronRight size={15} />}
+                    text=""
+                  />
+                  <PrimaryButton
+                    disabled={currentPage * rowsPerPage >= searchedData.length}
+                    onClick={() => {
+                      const maxPage =
+                        Math.ceil(searchedData.length / rowsPerPage) || 1;
+                      handlePageChange(maxPage);
+                    }}
+                    className="!px-2 !py-1.5"
+                    icon={<ChevronsRight size={15} />}
+                    text=""
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Filter Popover — rendered via portal; wrapped in .rg-grid to keep scoped styles */}
+        {openFilterCol &&
+          createPortal(
+            <div className="rg-grid">
+              <div
+                ref={popoverRef}
+                className="absolute z-[9999] bg-white shadow-xl border border-grey-100 rounded-xl p-4"
+                style={{
+                  top: `${popoverPosition.top}px`,
+                  left: `${popoverPosition.left}px`,
+                  minWidth: "200px",
+                }}
+              >
+                <div className="mb-3 text-xs font-semibold text-grey-300 uppercase tracking-wider">
+                  Filter by{" "}
+                  {safeColumns.find((c) => String(c.key) === openFilterCol)
+                    ?.label || openFilterCol}
+                </div>
+                <label className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-white-200 cursor-pointer transition-colors mb-1">
+                  <input
+                    type="checkbox"
+                    className="accent-primary-400 cursor-pointer w-3.5 h-3.5"
+                    checked={
+                      (activeFilters[openFilterCol] || []).length ===
+                      getUniqueValues(openFilterCol).length
+                    }
+                    onChange={() =>
+                      handleSelectAll(
+                        openFilterCol,
+                        getUniqueValues(openFilterCol),
+                      )
+                    }
+                  />
+                  <span className="text-sm font-medium text-dark-200">
+                    Select all
+                  </span>
+                </label>
+                <div className="h-px bg-grey-100 my-1.5" />
+                <div className="max-h-48 overflow-y-auto space-y-0.5">
+                  {getUniqueValues(openFilterCol).map((value) => (
+                    <label
+                      key={value}
+                      className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-white-200 cursor-pointer transition-colors"
+                    >
+                      <input
+                        type="checkbox"
+                        className="accent-primary-400 cursor-pointer w-3.5 h-3.5"
+                        checked={(activeFilters[openFilterCol] || []).includes(
+                          value,
+                        )}
+                        onChange={() => toggleFilterValue(openFilterCol, value)}
+                      />
+                      <span className="text-sm text-dark-200">{value}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )}
+      </div>
+    </div>
+  );
+}

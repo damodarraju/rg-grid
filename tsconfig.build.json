@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "declaration": true,
+    "declarationDir": "dist",
+    "emitDeclarationOnly": false,
+    "noEmit": false,
+    "incremental": false,
+    "jsx": "react-jsx",
+    "paths": {}
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "pages", "dist", "**/*.test.ts", "**/*.test.tsx"]
+}

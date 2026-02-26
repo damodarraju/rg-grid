@@ -1,0 +1,13 @@
+/*
+ * @rajugundu25/rg-grid — compiled styles
+ *
+ * This file is the Tailwind CSS source for the library build only.
+ * It intentionally omits @tailwind base (preflight/resets) so that
+ * consumer apps are not affected by global style resets.
+ *
+ * Consumers import the pre-compiled output:
+ *   import "@rajugundu25/rg-grid/styles.css"
+ */
+@tailwind components;
+@tailwind utilities;
+
