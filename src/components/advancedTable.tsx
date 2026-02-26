@@ -111,16 +111,6 @@ export default function AdvancedTable<T extends Record<string, any>>({
   const safeColumns = Array.isArray(columns) ? columns : [];
   const safeData = Array.isArray(data) ? data : [];
 
-  // Get initial page and pageSize from URL or localStorage
-  const urlParams = getUrlParams();
-  const storedRowsPerPage = getStoredRowsPerPage(storageKey, defaultPageSize);
-
-  const initialPage = urlParams.page && urlParams.page > 0 ? urlParams.page : 1;
-  const initialPageSize =
-    urlParams.pageSize && urlParams.pageSize > 0
-      ? urlParams.pageSize
-      : storedRowsPerPage;
-
   const [sortConfig, setSortConfig] = useState<{
     key: string;
     direction: "asc" | "desc";
@@ -133,9 +123,9 @@ export default function AdvancedTable<T extends Record<string, any>>({
     Record<string, number>
   >({});
   const [columnOrder, setColumnOrder] = useState<string[]>([]);
-  const [currentPage, setCurrentPage] = useState(initialPage);
+  const [currentPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState<number | "all">(
-    initialPageSize,
+    defaultPageSize,
   );
   const [searchTerm, setSearchTerm] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
@@ -159,10 +149,25 @@ export default function AdvancedTable<T extends Record<string, any>>({
     left: 0,
   });
 
-  // Mark component as ready on first client paint (replaces router.isReady)
+  const storedRowsPerPageRef = useRef<number | "all">(defaultPageSize);
+
+  // Sync initial state from URL/localStorage after mount to avoid SSR mismatch
   useEffect(() => {
+    const stored = getStoredRowsPerPage(storageKey, defaultPageSize);
+    storedRowsPerPageRef.current = stored;
+
+    const urlParams = getUrlParams();
+    const initialPage =
+      urlParams.page && urlParams.page > 0 ? urlParams.page : 1;
+    const initialPageSize =
+      urlParams.pageSize && urlParams.pageSize > 0
+        ? urlParams.pageSize
+        : stored;
+
+    setCurrentPage(initialPage);
+    setRowsPerPage(initialPageSize);
     setIsRouterReady(true);
-  }, []);
+  }, [storageKey, defaultPageSize]);
 
   // Sync state with URL on browser back/forward navigation
   useEffect(() => {
@@ -174,7 +179,7 @@ export default function AdvancedTable<T extends Record<string, any>>({
       const newPageSize =
         urlParams.pageSize && urlParams.pageSize > 0
           ? urlParams.pageSize
-          : storedRowsPerPage;
+          : storedRowsPerPageRef.current;
 
       if (newPage !== currentPage) setCurrentPage(newPage);
       if (newPageSize !== rowsPerPage) setRowsPerPage(newPageSize);
