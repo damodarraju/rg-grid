@@ -1,7 +1,18 @@
+# dependencies
 node_modules
+
+# builds
 dist
+.next
+build
+
+# env
 .env
 .env.*
-.DS_Store
+
+# logs & OS
 *.log
+.DS_Store
+
+# tooling
 coverage
