@@ -344,6 +344,184 @@ const BASE_COLUMNS: Column<Account>[] = [
 ];
 
 const EDITABLE_KEYS = new Set(["domain", "owner", "seats", "mrr", "renewal"]);
+
+type AuditTrailSectionProps = {
+  data: Account[];
+  columns: Column<Account>[];
+  showRecentEdits?: boolean;
+};
+
+const AuditTrailSection = ({
+  data,
+  columns,
+  showRecentEdits = true,
+}: AuditTrailSectionProps) => {
+  const auditRef = useRef<RGGridHandle>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
+
+  const handleAuditLog = () => {
+    const logs = auditRef.current?.getAuditLogs() ?? [];
+    const next = [...logs].reverse();
+    setAuditLogs(next);
+  };
+
+  const openAuditDrawer = () => {
+    const logs = auditRef.current?.getAuditLogs() ?? [];
+    setAuditLogs([...logs].reverse());
+    setAuditDrawerOpen(true);
+  };
+
+  const closeAuditDrawer = () => {
+    setAuditDrawerOpen(false);
+  };
+
+  const handleClearAudit = () => {
+    auditRef.current?.clearAuditLogs();
+    setAuditLogs([]);
+  };
+
+  const recentLogs = auditLogs.slice(0, 5);
+
+  return (
+    <section className="space-y-3">
+      <div>
+        <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+          Editable + Audit Trail
+        </h2>
+        <p className="text-xs text-grey-300 dark:text-slate-400">
+          Double-click editable cells to update. Edited cells are flagged.
+        </p>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-grey-300 dark:text-slate-400">
+          <span>Audit logs: {auditLogs.length}</span>
+          <button
+            type="button"
+            onClick={openAuditDrawer}
+            className="text-primary-400 hover:text-primary-500 underline underline-offset-2"
+          >
+            Open audit drawer
+          </button>
+        </div>
+      </div>
+      <AdvancedTable<Account>
+        ref={auditRef}
+        data={data}
+        columns={columns}
+        audit={{ enabled: true, getUser: () => "ops@rggrid.com" }}
+        onAuditLog={handleAuditLog}
+        defaultPageSize={8}
+        pagination
+        sortable
+        resizable
+        rowReorderable={false}
+      />
+      {showRecentEdits && (
+        <div className="rounded-xl border border-grey-100 bg-white-200 p-4">
+          <div className="text-xs font-semibold text-grey-300 uppercase tracking-wider">
+            Recent edits
+          </div>
+          {recentLogs.length === 0 ? (
+            <p className="text-xs text-grey-300 mt-2">
+              No edits yet. Double-click an editable cell to record a change.
+            </p>
+          ) : (
+            <div className="mt-2 space-y-2">
+              {recentLogs.map((log, index) => (
+                <div
+                  key={`${log.rowId}-${log.column}-${log.timestamp}-${index}`}
+                  className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs text-grey-300"
+                >
+                  <span className="text-dark-200">
+                    {log.user ?? "unknown"} edited {log.column} on #{log.rowId}
+                  </span>
+                  <span className="text-grey-200">
+                    {String(log.oldValue)} → {String(log.newValue)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {auditDrawerOpen && (
+        <div className="fixed inset-0 z-50">
+          <div
+            className="absolute inset-0 bg-black/30"
+            onClick={closeAuditDrawer}
+          />
+          <aside className="absolute right-0 top-0 h-full w-full max-w-sm bg-white dark:bg-slate-900 border-l border-grey-100 dark:border-slate-800 shadow-xl flex flex-col">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-grey-100 dark:border-slate-800">
+              <div>
+                <p className="text-sm font-semibold text-dark-200 dark:text-slate-100">
+                  Audit Trail
+                </p>
+                <p className="text-xs text-grey-300 dark:text-slate-400">
+                  {auditLogs.length} changes tracked
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleClearAudit}
+                  className="text-xs text-grey-300 hover:text-dark-200 dark:hover:text-slate-100"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={closeAuditDrawer}
+                  className="text-xs text-grey-300 hover:text-dark-200 dark:hover:text-slate-100"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+              {auditLogs.length === 0 ? (
+                <p className="text-xs text-grey-300">
+                  No audit logs yet. Edit a cell to record a change.
+                </p>
+              ) : (
+                auditLogs.map((log, index) => (
+                  <div
+                    key={`${log.rowId}-${log.column}-${log.timestamp}-${index}`}
+                    className="rounded-lg border border-grey-100 dark:border-slate-800 p-3 bg-white-100 dark:bg-slate-950"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs text-grey-300 dark:text-slate-400">
+                          Row #{log.rowId} · {log.column}
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                          <span className="text-grey-200 dark:text-slate-400 line-through">
+                            {String(log.oldValue)}
+                          </span>
+                          <span className="text-grey-200 dark:text-slate-400">
+                            →
+                          </span>
+                          <span className="text-dark-200 dark:text-slate-100 font-semibold">
+                            {String(log.newValue)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-xs text-grey-200 dark:text-slate-400 text-right whitespace-nowrap">
+                        {formatTimestamp(log.timestamp)}
+                      </div>
+                    </div>
+                    <div className="mt-2 text-xs text-grey-300 dark:text-slate-400">
+                      Edited by {log.user ?? "unknown"}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+    </section>
+  );
+};
 const EDITABLE_COLUMNS: Column<Account>[] = BASE_COLUMNS.map((col) => {
   const key = String(col.key);
   return EDITABLE_KEYS.has(key) ? { ...col, editable: true } : col;
@@ -384,7 +562,9 @@ const RULES: Rule<Account>[] = [
   {
     column: "domain",
     condition: async (value, _row, ctx) => {
-      const domain = String(value || "").trim().toLowerCase();
+      const domain = String(value || "")
+        .trim()
+        .toLowerCase();
       if (!domain) return false;
       try {
         await delay(160, ctx.signal);
@@ -447,38 +627,6 @@ const RULES: Rule<Account>[] = [
 ];
 
 export default function Home() {
-  const auditRef = useRef<RGGridHandle>(null);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
-
-  const handleAuditLog = () => {
-    const logs = auditRef.current?.getAuditLogs() ?? [];
-    const next = [...logs].reverse();
-    setAuditLogs(next);
-  };
-
-  const openAuditDrawer = () => {
-    const logs = auditRef.current?.getAuditLogs() ?? [];
-    setAuditLogs([...logs].reverse());
-    setAuditDrawerOpen(true);
-  };
-
-  const closeAuditDrawer = () => {
-    setAuditDrawerOpen(false);
-  };
-
-  const handlePrintAudit = () => {
-    const logs = auditRef.current?.getAuditLogs() ?? [];
-    console.table(logs);
-  };
-
-  const handleClearAudit = () => {
-    auditRef.current?.clearAuditLogs();
-    setAuditLogs([]);
-  };
-
-  const recentLogs = auditLogs.slice(0, 5);
-
   return (
     <main className="p-8 min-h-screen bg-white-150 dark:bg-slate-950 transition-colors duration-200">
       <div className="mb-6">
@@ -554,154 +702,12 @@ export default function Home() {
           />
         </section>
 
-        <section className="space-y-3">
-          <div>
-            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
-              Editable + Audit Trail
-            </h2>
-            <p className="text-xs text-grey-300 dark:text-slate-400">
-              Double-click editable cells to update. Edited cells are flagged.
-            </p>
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-grey-300 dark:text-slate-400">
-              <span>Audit logs: {auditLogs.length}</span>
-              <button
-                type="button"
-                onClick={openAuditDrawer}
-                className="text-primary-400 hover:text-primary-500 underline underline-offset-2"
-              >
-                Open audit drawer
-              </button>
-              <button
-                type="button"
-                onClick={handlePrintAudit}
-                className="text-primary-400 hover:text-primary-500 underline underline-offset-2"
-              >
-                Print audit logs
-              </button>
-            </div>
-          </div>
-          <AdvancedTable<Account>
-            ref={auditRef}
-            data={SAMPLE_DATA}
-            columns={EDITABLE_COLUMNS}
-            audit={{ enabled: true, getUser: () => "ops@rggrid.com" }}
-            onAuditLog={handleAuditLog}
-            defaultPageSize={8}
-            pagination
-            sortable
-            resizable
-            rowReorderable={false}
-          />
-          <div className="rounded-xl border border-grey-100 bg-white-200 p-4">
-            <div className="text-xs font-semibold text-grey-300 uppercase tracking-wider">
-              Recent edits
-            </div>
-            {recentLogs.length === 0 ? (
-              <p className="text-xs text-grey-300 mt-2">
-                No edits yet. Double-click an editable cell to record a change.
-              </p>
-            ) : (
-              <div className="mt-2 space-y-2">
-                {recentLogs.map((log, index) => (
-                  <div
-                    key={`${log.rowId}-${log.column}-${log.timestamp}-${index}`}
-                    className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs text-grey-300"
-                  >
-                    <span className="text-dark-200">
-                      {log.user ?? "unknown"} edited {log.column} on #{log.rowId}
-                    </span>
-                    <span className="text-grey-200">
-                      {String(log.oldValue)} → {String(log.newValue)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
+        <AuditTrailSection
+          data={SAMPLE_DATA}
+          columns={EDITABLE_COLUMNS}
+          showRecentEdits={false}
+        />
       </div>
-
-      {auditDrawerOpen && (
-        <div className="fixed inset-0 z-50">
-          <div
-            className="absolute inset-0 bg-black/30"
-            onClick={closeAuditDrawer}
-          />
-          <aside className="absolute right-0 top-0 h-full w-full max-w-sm bg-white dark:bg-slate-900 border-l border-grey-100 dark:border-slate-800 shadow-xl flex flex-col">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-grey-100 dark:border-slate-800">
-              <div>
-                <p className="text-sm font-semibold text-dark-200 dark:text-slate-100">
-                  Audit Trail
-                </p>
-                <p className="text-xs text-grey-300 dark:text-slate-400">
-                  {auditLogs.length} changes tracked
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleClearAudit}
-                  className="text-xs text-grey-300 hover:text-dark-200 dark:hover:text-slate-100"
-                >
-                  Clear
-                </button>
-                <button
-                  type="button"
-                  onClick={closeAuditDrawer}
-                  className="text-xs text-grey-300 hover:text-dark-200 dark:hover:text-slate-100"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
-              {auditLogs.length === 0 ? (
-                <p className="text-xs text-grey-300">
-                  No audit logs yet. Edit a cell to record a change.
-                </p>
-              ) : (
-                auditLogs.map((log, index) => (
-                  <div
-                    key={`${log.rowId}-${log.column}-${log.timestamp}-${index}`}
-                    className="rounded-lg border border-grey-100 dark:border-slate-800 p-3 bg-white-100 dark:bg-slate-950"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center rounded-full bg-white-200 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-grey-300 dark:text-slate-200">
-                            {log.column}
-                          </span>
-                          <span className="text-[11px] text-grey-300 dark:text-slate-400">
-                            Row #{log.rowId}
-                          </span>
-                        </div>
-                        <div className="mt-2 text-xs text-dark-200 dark:text-slate-100">
-                          <span className="text-grey-300 dark:text-slate-400">
-                            From
-                          </span>{" "}
-                          {String(log.oldValue)}
-                        </div>
-                        <div className="text-xs text-dark-200 dark:text-slate-100">
-                          <span className="text-grey-300 dark:text-slate-400">
-                            To
-                          </span>{" "}
-                          {String(log.newValue)}
-                        </div>
-                      </div>
-                      <div className="text-[11px] text-grey-200 dark:text-slate-400 text-right">
-                        {formatTimestamp(log.timestamp)}
-                      </div>
-                    </div>
-                    <div className="mt-3 text-[11px] text-grey-300 dark:text-slate-400">
-                      Edited by {log.user ?? "unknown"}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </aside>
-        </div>
-      )}
     </main>
   );
 }
