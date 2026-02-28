@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import AdvancedTable, {
   Column,
   type RGGridHandle,
@@ -305,12 +305,11 @@ const BASE_COLUMNS: Column<Account>[] = [
       </span>
     ),
   },
-  { key: "seats", label: "Seats", sortable: true, align: "right" },
+  { key: "seats", label: "Seats", sortable: true },
   {
     key: "mrr",
     label: "MRR",
     sortable: true,
-    align: "right",
     render: (value) => formatCurrency(Number(value)),
   },
   {
@@ -452,15 +451,11 @@ export default function Home() {
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
 
-  const handleAuditLog = (log: AuditLog) => {
-    setAuditLogs((prev) => [log, ...prev].slice(0, 200));
+  const handleAuditLog = () => {
+    const logs = auditRef.current?.getAuditLogs() ?? [];
+    const next = [...logs].reverse();
+    setAuditLogs(next);
   };
-
-  useEffect(() => {
-    if (auditLogs.length === 1) {
-      setAuditDrawerOpen(true);
-    }
-  }, [auditLogs.length]);
 
   const openAuditDrawer = () => {
     const logs = auditRef.current?.getAuditLogs() ?? [];
@@ -475,6 +470,11 @@ export default function Home() {
   const handlePrintAudit = () => {
     const logs = auditRef.current?.getAuditLogs() ?? [];
     console.table(logs);
+  };
+
+  const handleClearAudit = () => {
+    auditRef.current?.clearAuditLogs();
+    setAuditLogs([]);
   };
 
   const recentLogs = auditLogs.slice(0, 5);
@@ -637,13 +637,22 @@ export default function Home() {
                   {auditLogs.length} changes tracked
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={closeAuditDrawer}
-                className="text-xs text-grey-300 hover:text-dark-200 dark:hover:text-slate-100"
-              >
-                Close
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleClearAudit}
+                  className="text-xs text-grey-300 hover:text-dark-200 dark:hover:text-slate-100"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={closeAuditDrawer}
+                  className="text-xs text-grey-300 hover:text-dark-200 dark:hover:text-slate-100"
+                >
+                  Close
+                </button>
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
               {auditLogs.length === 0 ? (
@@ -656,14 +665,35 @@ export default function Home() {
                     key={`${log.rowId}-${log.column}-${log.timestamp}-${index}`}
                     className="rounded-lg border border-grey-100 dark:border-slate-800 p-3 bg-white-100 dark:bg-slate-950"
                   >
-                    <div className="text-xs font-medium text-dark-200 dark:text-slate-100">
-                      {log.column} · #{log.rowId}
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center rounded-full bg-white-200 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-grey-300 dark:text-slate-200">
+                            {log.column}
+                          </span>
+                          <span className="text-[11px] text-grey-300 dark:text-slate-400">
+                            Row #{log.rowId}
+                          </span>
+                        </div>
+                        <div className="mt-2 text-xs text-dark-200 dark:text-slate-100">
+                          <span className="text-grey-300 dark:text-slate-400">
+                            From
+                          </span>{" "}
+                          {String(log.oldValue)}
+                        </div>
+                        <div className="text-xs text-dark-200 dark:text-slate-100">
+                          <span className="text-grey-300 dark:text-slate-400">
+                            To
+                          </span>{" "}
+                          {String(log.newValue)}
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-grey-200 dark:text-slate-400 text-right">
+                        {formatTimestamp(log.timestamp)}
+                      </div>
                     </div>
-                    <div className="text-xs text-grey-300 mt-1">
-                      {String(log.oldValue)} → {String(log.newValue)}
-                    </div>
-                    <div className="text-[11px] text-grey-200 mt-2">
-                      {log.user ?? "unknown"} · {formatTimestamp(log.timestamp)}
+                    <div className="mt-3 text-[11px] text-grey-300 dark:text-slate-400">
+                      Edited by {log.user ?? "unknown"}
                     </div>
                   </div>
                 ))

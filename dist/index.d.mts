@@ -48,6 +48,7 @@ type AuditConfig = {
     enabled: boolean;
     getUser?: () => string;
     onAuditLog?: (log: AuditLog) => void;
+    onAuditLogsChange?: (logs: AuditLog[]) => void;
 };
 type AuditTrailApi = {
     recordChange: (entry: Omit<AuditLog, "timestamp" | "user">) => void;
@@ -73,12 +74,14 @@ type Column<T> = {
 };
 type RGGridHandle = {
     getAuditLogs: () => AuditLog[];
+    clearAuditLogs: () => void;
 };
 type AdvancedTableProps<T> = {
     data: T[];
     columns: Column<T>[];
     audit?: AuditConfig;
     onAuditLog?: (log: AuditLog) => void;
+    onAuditLogsChange?: (logs: AuditLog[]) => void;
     editable?: boolean;
     rules?: Rule<T>[];
     defaultPageSize?: number;

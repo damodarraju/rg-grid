@@ -13,6 +13,7 @@ export type AuditConfig = {
   enabled: boolean;
   getUser?: () => string;
   onAuditLog?: (log: AuditLog) => void;
+  onAuditLogsChange?: (logs: AuditLog[]) => void;
 };
 
 export type AuditTrailApi = {
@@ -30,6 +31,7 @@ export const useAuditTrail = (config?: AuditConfig): AuditTrailApi => {
   const enabled = config?.enabled ?? false;
   const getUser = config?.getUser;
   const onAuditLog = config?.onAuditLog;
+  const onAuditLogsChange = config?.onAuditLogsChange;
   const logsRef = useRef<AuditLog[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [editedCells, setEditedCells] = useState<Set<string>>(() => new Set());
@@ -45,7 +47,11 @@ export const useAuditTrail = (config?: AuditConfig): AuditTrailApi => {
       };
 
       logsRef.current = [...logsRef.current, log];
-      setAuditLogs((prev) => [...prev, log]);
+      setAuditLogs((prev) => {
+        const next = [...prev, log];
+        onAuditLogsChange?.(next);
+        return next;
+      });
       onAuditLog?.(log);
 
       const key = getCellKey(entry.rowId, entry.column);
@@ -56,15 +62,18 @@ export const useAuditTrail = (config?: AuditConfig): AuditTrailApi => {
         return next;
       });
     },
-    [enabled, getUser, onAuditLog],
+    [enabled, getUser, onAuditLog, onAuditLogsChange],
   );
 
   const getAuditLogs = useCallback(() => logsRef.current, []);
 
   const clearAuditLogs = useCallback(() => {
     logsRef.current = [];
-    setAuditLogs([]);
-  }, []);
+    setAuditLogs(() => {
+      onAuditLogsChange?.([]);
+      return [];
+    });
+  }, [onAuditLogsChange]);
 
   const isCellEdited = useCallback(
     (rowId: string | number, column: string) => {

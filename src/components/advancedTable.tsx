@@ -174,6 +174,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
     columns = [],
     audit,
     onAuditLog,
+    onAuditLogsChange,
     editable = false,
     rules,
     defaultPageSize = 10,
@@ -313,18 +314,20 @@ function AdvancedTableInner<T extends Record<string, any>>(
       enabled: auditEnabled,
       getUser: audit?.getUser,
       onAuditLog,
+      onAuditLogsChange,
     }),
-    [auditEnabled, audit?.getUser, onAuditLog],
+    [auditEnabled, audit?.getUser, onAuditLog, onAuditLogsChange],
   );
-  const { recordChange, getAuditLogs, isCellEdited } =
+  const { recordChange, getAuditLogs, clearAuditLogs, isCellEdited } =
     useAuditTrail(auditConfig);
 
   useImperativeHandle(
     ref,
     () => ({
       getAuditLogs,
+      clearAuditLogs,
     }),
-    [getAuditLogs],
+    [getAuditLogs, clearAuditLogs],
   );
 
   const showRuleTooltip = useCallback(
@@ -981,39 +984,37 @@ function AdvancedTableInner<T extends Record<string, any>>(
   };
 
   const commitCellEdit = (rowId: string, columnKey: string) => {
-    let logPayload:
-      | { rowId: string | number; column: string; oldValue: any; newValue: any }
-      | null = null;
+    const targetRow = tableData.find(
+      (row, idx) => resolveRowId(row, idx) === rowId,
+    );
 
-    setTableData((prev) => {
-      let updated = false;
-      const next = prev.map((row, idx) => {
+    if (!targetRow) {
+      setEditingCell(null);
+      return;
+    }
+
+    const oldValue = getValue(targetRow, columnKey);
+    const newValue = coerceValue(editingValue, oldValue);
+
+    if (Object.is(oldValue, newValue)) {
+      setEditingCell(null);
+      return;
+    }
+
+    setTableData((prev) =>
+      prev.map((row, idx) => {
         const currentRowId = resolveRowId(row, idx);
         if (currentRowId !== rowId) return row;
-
-        const oldValue = getValue(row, columnKey);
-        const newValue = coerceValue(editingValue, oldValue);
-
-        if (Object.is(oldValue, newValue)) {
-          return row;
-        }
-
-        updated = true;
-        logPayload = {
-          rowId,
-          column: columnKey,
-          oldValue,
-          newValue,
-        };
         return setValue(row, columnKey, newValue);
-      });
+      }),
+    );
 
-      return updated ? next : prev;
+    recordChange({
+      rowId,
+      column: columnKey,
+      oldValue,
+      newValue,
     });
-
-    if (logPayload) {
-      recordChange(logPayload);
-    }
 
     setEditingCell(null);
   };

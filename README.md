@@ -212,6 +212,7 @@ const gridRef = useRef<RGGridHandle>(null);
 />;
 
 const logs = gridRef.current?.getAuditLogs() ?? [];
+gridRef.current?.clearAuditLogs();
 ```
 
 To make cells editable, set `editable: true` on a column.
@@ -441,6 +442,7 @@ export default function Header() {
 | `columns`                | `Column<T>[]`                  | `[]`                    | Column definitions (see below)                                                                      |
 | `audit`                  | `{ enabled: boolean; getUser?: () => string }` | — | Enable audit trail logging and provide user context                              |
 | `onAuditLog`             | `(log: AuditLog) => void`      | —                       | Called whenever an audit log is recorded                                                            |
+| `onAuditLogsChange`      | `(logs: AuditLog[]) => void`   | —                       | Called whenever the audit log list changes                                                          |
 | `editable`               | `boolean`                      | `false`                 | Enable inline editing for columns without `editable` set                                             |
 | `defaultPageSize`        | `number`                       | `10`                    | Initial rows per page                                                                               |
 | `sortable`               | `boolean`                      | `true`                  | Enable/disable column sorting                                                                       |
