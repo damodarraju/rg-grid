@@ -361,7 +361,9 @@ import type { DarkLightModeSwitchProps } from "@rg-grid/rg-grid";
 
 ## Support
 
-If RGGrid saves you time, you can support development: [Buy me a coffee](https://buymeacoffee.com/rajugundu)
+Love RGGrid? Help keep the roadmap moving and the bugs squashed.
+
+- Fuel the build: [Buy me a coffee](https://buymeacoffee.com/rajugundu)
 
 ## Notes
 
