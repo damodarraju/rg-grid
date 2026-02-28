@@ -2,6 +2,10 @@
 
 **RGGrid** — a production-grade, feature-rich React data grid with sorting, filtering, pagination, column resizing, drag-and-drop column reordering, and a fully token-based enterprise design system with built-in light and dark theme support.
 
+## Homepage
+
+- Live demo: [https://rg-grid.vercel.app/](https://rg-grid.vercel.app/)
+
 ## Features
 
 - **Sorting** — Click any column header to sort ascending/descending
@@ -529,7 +533,7 @@ export default function Header() {
 | ------------------------ | --------------------------------------------------------------------------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- |
 | `data`                   | `T[]`                                                                                                     | `[]`                    | Array of row data objects                                                                           |
 | `columns`                | `Column<T>[]`                                                                                             | `[]`                    | Column definitions (see below)                                                                      |
-| `theme`                  | `'light' \| 'dark'`                                                                                         | —                       | Force the grid theme via prop (overrides wrapper-based theming)                                      |
+| `theme`                  | `'light' \| 'dark'`                                                                                       | —                       | Force the grid theme via prop (overrides wrapper-based theming)                                     |
 | `audit`                  | `{ enabled: boolean; getUser?: () => string }`                                                            | —                       | Enable audit trail logging and provide user context                                                 |
 | `onAuditLog`             | `(log: AuditLog) => void`                                                                                 | —                       | Called whenever an audit log is recorded                                                            |
 | `onAuditLogsChange`      | `(logs: AuditLog[]) => void`                                                                              | —                       | Called whenever the audit log list changes                                                          |
