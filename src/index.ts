@@ -7,6 +7,18 @@ export type { Column } from "./components/advancedTable";
 export { DarkLightModeSwitch } from "./components/darkLightModeSwitch";
 export type { DarkLightModeSwitchProps } from "./components/darkLightModeSwitch";
 
+// ─── Rules engine ────────────────────────────────────────────────────────────
+export { useGridRules } from "./hooks/useGridRules";
+export type {
+  Rule,
+  RuleAction,
+  RuleCondition,
+  RuleContext,
+  RuleMatch,
+  CellRuleMeta,
+  GridRulesState,
+} from "./hooks/useGridRules";
+
 // ─── Legacy aliases (backward compatible) ────────────────────────────────────
 export { default as AdvancedTable } from "./components/advancedTable";
 export type { AdvancedTableProps } from "./components/advancedTable";
