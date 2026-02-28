@@ -381,8 +381,6 @@ const AuditTrailSection = ({
     setAuditLogs([]);
   };
 
-  const recentLogs = auditLogs.slice(0, 5);
-
   return (
     <section className="space-y-3">
       <div>
@@ -409,40 +407,13 @@ const AuditTrailSection = ({
         columns={columns}
         audit={{ enabled: true, getUser: () => "ops@rggrid.com" }}
         onAuditLog={handleAuditLog}
+        showRecentEdits={showRecentEdits}
         defaultPageSize={8}
         pagination
         sortable
         resizable
         rowReorderable={false}
       />
-      {showRecentEdits && (
-        <div className="rounded-xl border border-grey-100 bg-white-200 p-4">
-          <div className="text-xs font-semibold text-grey-300 uppercase tracking-wider">
-            Recent edits
-          </div>
-          {recentLogs.length === 0 ? (
-            <p className="text-xs text-grey-300 mt-2">
-              No edits yet. Double-click an editable cell to record a change.
-            </p>
-          ) : (
-            <div className="mt-2 space-y-2">
-              {recentLogs.map((log, index) => (
-                <div
-                  key={`${log.rowId}-${log.column}-${log.timestamp}-${index}`}
-                  className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs text-grey-300"
-                >
-                  <span className="text-dark-200">
-                    {log.user ?? "unknown"} edited {log.column} on #{log.rowId}
-                  </span>
-                  <span className="text-grey-200">
-                    {String(log.oldValue)} → {String(log.newValue)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
 
       {auditDrawerOpen && (
         <div className="fixed inset-0 z-50">

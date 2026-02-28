@@ -83,6 +83,7 @@ type AdvancedTableProps<T> = {
     onAuditLog?: (log: AuditLog) => void;
     onAuditLogsChange?: (logs: AuditLog[]) => void;
     editable?: boolean;
+    showRecentEdits?: boolean;
     rules?: Rule<T>[];
     defaultPageSize?: number;
     sortable?: boolean;

@@ -209,6 +209,7 @@ const gridRef = useRef<RGGridHandle>(null);
   columns={columns}
   audit={{ enabled: true, getUser: () => "ops@rggrid.com" }}
   onAuditLog={(log) => console.log("Audit log", log)}
+  showRecentEdits
 />;
 
 const logs = gridRef.current?.getAuditLogs() ?? [];
@@ -444,6 +445,7 @@ export default function Header() {
 | `onAuditLog`             | `(log: AuditLog) => void`      | —                       | Called whenever an audit log is recorded                                                            |
 | `onAuditLogsChange`      | `(logs: AuditLog[]) => void`   | —                       | Called whenever the audit log list changes                                                          |
 | `editable`               | `boolean`                      | `false`                 | Enable inline editing for columns without `editable` set                                             |
+| `showRecentEdits`        | `boolean`                      | `false`                 | Show a small recent-edits panel below the grid when audit is enabled                                 |
 | `defaultPageSize`        | `number`                       | `10`                    | Initial rows per page                                                                               |
 | `sortable`               | `boolean`                      | `true`                  | Enable/disable column sorting                                                                       |
 | `resizable`              | `boolean`                      | `true`                  | Enable/disable column resizing                                                                      |
