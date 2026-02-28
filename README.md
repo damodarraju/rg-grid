@@ -338,12 +338,14 @@ You can force the theme per-instance with the `theme` prop:
 
 When `theme` is provided, RGGrid will ignore wrapper classes and internal toggle state.
 
+By default, each table's built-in toolbar switch is **instance-scoped**: toggling one `RGGrid` does not change other table instances.
+
 ### Disabling the built-in toggle
 
 Pass `showThemeSwitch={false}` when you want to control the theme externally. This prop does two things:
 
 1. **Hides the pill toggle** inside the table toolbar.
-2. **Stops reading `localStorage`** — the component no longer picks up a previously persisted theme. The wrapper class becomes the sole source of truth.
+2. **Stops applying instance theme classes** — the wrapper class (or global `html.dark`) becomes the source of truth.
 
 ```tsx
 // Always light — ignores any previously saved localStorage value
@@ -518,10 +520,14 @@ export default function Header() {
 
 #### `DarkLightModeSwitchProps`
 
-| Prop         | Type                                 | Default      | Description                                         |
-| ------------ | ------------------------------------ | ------------ | --------------------------------------------------- |
-| `storageKey` | `string`                             | `'rg-theme'` | `localStorage` key used to persist the theme choice |
-| `onChange`   | `(theme: 'light' \| 'dark') => void` | —            | Called after the theme changes with the new value   |
+| Prop                    | Type                                 | Default      | Description                                                            |
+| ----------------------- | ------------------------------------ | ------------ | ---------------------------------------------------------------------- |
+| `storageKey`            | `string`                             | `'rg-theme'` | `localStorage` key used to persist the theme choice                    |
+| `onChange`              | `(theme: 'light' \| 'dark') => void` | —            | Called after the theme changes with the new value                      |
+| `theme`                 | `'light' \| 'dark'`                  | —            | Controlled theme value (parent-managed)                                |
+| `defaultTheme`          | `'light' \| 'dark'`                  | system/light | Initial fallback when no persisted value exists                        |
+| `persist`               | `boolean`                            | `true`       | Set `false` to keep the toggle local-only (no `localStorage` writes)   |
+| `syncWithDocumentClass` | `boolean`                            | `true`       | Set `false` to avoid toggling `html.dark` (keeps theme scoped/local)   |
 
 > **SSR / Next.js safe** — `localStorage` and `window` access is guarded, so the component hydrates without mismatch errors.
 
@@ -547,7 +553,7 @@ export default function Header() {
 | `searchRightSideElement` | `ReactElement`                                                                                            | —                       | Element rendered to the right of the search box                                                     |
 | `handleRowClicked`       | `(row, index, router) => void`                                                                            | —                       | Row click callback                                                                                  |
 | `storageKey`             | `string`                                                                                                  | `'table_rows_per_page'` | localStorage key for persisted page size                                                            |
-| `showThemeSwitch`        | `boolean`                                                                                                 | `true`                  | `false` hides the toggle **and** stops reading `localStorage` — the wrapper class governs the theme |
+| `showThemeSwitch`        | `boolean`                                                                                                 | `true`                  | `false` hides the built-in toggle and lets wrapper/global theme sources govern the grid              |
 | `rules`                  | `Rule<T>[]`                                                                                               | —                       | Conditional cell rules with visual indicators and tooltips                                          |
 | `workflow`               | `{ column: string; states: string[]; transitions: Record<string, string[]>; allowTransitions?: boolean }` | —                       | Workflow state config for a status column                                                           |
 | `onStateChange`          | `(row: T, newState: string) => void`                                                                      | —                       | Called after a workflow state transition is applied                                                 |

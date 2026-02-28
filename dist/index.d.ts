@@ -180,6 +180,14 @@ type DarkLightModeSwitchProps = {
     storageKey?: string;
     /** Called after the theme changes, receives the new theme value */
     onChange?: (theme: "light" | "dark") => void;
+    /** Controlled theme value. When provided, parent state is the source of truth. */
+    theme?: "light" | "dark";
+    /** Initial fallback theme when no persisted value exists. */
+    defaultTheme?: "light" | "dark";
+    /** Persist to localStorage. Defaults to true. */
+    persist?: boolean;
+    /** Sync `html.dark` class for app-wide dark mode. Defaults to true. */
+    syncWithDocumentClass?: boolean;
 };
 /**
  * DarkLightModeSwitch
@@ -192,7 +200,7 @@ type DarkLightModeSwitchProps = {
  *   import { DarkLightModeSwitch } from "@rg-grid/rg-grid";
  *   <DarkLightModeSwitch />
  */
-declare function DarkLightModeSwitch({ storageKey, onChange, }?: DarkLightModeSwitchProps): react_jsx_runtime.JSX.Element;
+declare function DarkLightModeSwitch({ storageKey, onChange, theme: controlledTheme, defaultTheme, persist, syncWithDocumentClass, }?: DarkLightModeSwitchProps): react_jsx_runtime.JSX.Element;
 
 type RulesPluginOptions<T> = {
     data: T[];

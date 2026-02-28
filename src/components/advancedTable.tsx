@@ -254,7 +254,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
 ) {
   // Theme — SSR-safe: start with light, hydrate after first client paint.
   //
-  // When showThemeSwitch={true}  → reads/writes localStorage; applies rg-theme-{theme}
+  // When showThemeSwitch={true}  → per-instance local state; applies rg-theme-{theme}
   //                                 directly on this wrapper.
   // When showThemeSwitch={false} → does NOT read localStorage and does NOT apply
   //                                 rg-theme-* to this wrapper. For detached portals we
@@ -284,23 +284,13 @@ function AdvancedTableInner<T extends Record<string, any>>(
     }
 
     try {
-      const stored = localStorage.getItem("rg-theme") as
-        | "light"
-        | "dark"
-        | null;
       const systemDark = window.matchMedia(
         "(prefers-color-scheme: dark)",
       ).matches;
-      const initial =
-        stored === "light" || stored === "dark"
-          ? stored
-          : systemDark
-            ? "dark"
-            : "light";
+      const initial: "light" | "dark" = systemDark ? "dark" : "light";
       setTheme(initial);
-      document.documentElement.classList.toggle("dark", initial === "dark");
     } catch {
-      // localStorage may be blocked — fall back to light
+      // matchMedia may not be available — fall back to light
     }
   }, [showThemeSwitch, themeProp]);
 
@@ -1295,7 +1285,12 @@ function AdvancedTableInner<T extends Record<string, any>>(
             {searchRightSideElement}
             {/* Theme switch — hidden when external theme wrapper is detected */}
             {effectiveShowThemeSwitch && (
-              <DarkLightModeSwitch onChange={setTheme} />
+              <DarkLightModeSwitch
+                theme={theme}
+                onChange={setTheme}
+                persist={false}
+                syncWithDocumentClass={false}
+              />
             )}
           </div>
         </div>

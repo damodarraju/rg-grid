@@ -8,6 +8,14 @@ export type DarkLightModeSwitchProps = {
   storageKey?: string;
   /** Called after the theme changes, receives the new theme value */
   onChange?: (theme: "light" | "dark") => void;
+  /** Controlled theme value. When provided, parent state is the source of truth. */
+  theme?: "light" | "dark";
+  /** Initial fallback theme when no persisted value exists. */
+  defaultTheme?: "light" | "dark";
+  /** Persist to localStorage. Defaults to true. */
+  persist?: boolean;
+  /** Sync `html.dark` class for app-wide dark mode. Defaults to true. */
+  syncWithDocumentClass?: boolean;
 };
 
 /**
@@ -24,39 +32,62 @@ export type DarkLightModeSwitchProps = {
 export function DarkLightModeSwitch({
   storageKey = "rg-theme",
   onChange,
+  theme: controlledTheme,
+  defaultTheme,
+  persist = true,
+  syncWithDocumentClass = true,
 }: DarkLightModeSwitchProps = {}) {
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const isControlled = controlledTheme !== undefined;
+  const [internalTheme, setInternalTheme] = useState<"light" | "dark">(
+    defaultTheme ?? "light",
+  );
+  const theme = controlledTheme ?? internalTheme;
 
-  // SSR-safe: hydrate from localStorage / system preference
+  // SSR-safe: hydrate from localStorage / system preference (uncontrolled only)
   useEffect(() => {
+    if (isControlled) return;
+
     try {
-      const stored = localStorage.getItem(storageKey) as
-        | "light"
-        | "dark"
-        | null;
       const systemDark = window.matchMedia(
         "(prefers-color-scheme: dark)",
       ).matches;
-      const initial =
-        stored === "light" || stored === "dark"
-          ? stored
-          : systemDark
-            ? "dark"
-            : "light";
-      setTheme(initial);
-      document.documentElement.classList.toggle("dark", initial === "dark");
+      const systemTheme: "light" | "dark" = systemDark ? "dark" : "light";
+
+      let initial = defaultTheme ?? systemTheme;
+      if (persist) {
+        const stored = localStorage.getItem(storageKey) as
+          | "light"
+          | "dark"
+          | null;
+        if (stored === "light" || stored === "dark") {
+          initial = stored;
+        }
+      }
+
+      setInternalTheme(initial);
     } catch {
-      /* localStorage may be blocked — fall back to light */
+      // localStorage may be blocked — fall back safely
+      setInternalTheme(defaultTheme ?? "light");
     }
-  }, [storageKey]);
+  }, [defaultTheme, isControlled, persist, storageKey]);
+
+  useEffect(() => {
+    if (!syncWithDocumentClass) return;
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [syncWithDocumentClass, theme]);
 
   const toggleTheme = () => {
     const next = theme === "light" ? "dark" : "light";
-    setTheme(next);
-    try {
-      localStorage.setItem(storageKey, next);
-    } catch {}
-    document.documentElement.classList.toggle("dark", next === "dark");
+    if (!isControlled) {
+      setInternalTheme(next);
+    }
+    if (persist) {
+      try {
+        localStorage.setItem(storageKey, next);
+      } catch {
+        // localStorage may be blocked
+      }
+    }
     onChange?.(next);
   };
 
@@ -89,4 +120,3 @@ export function DarkLightModeSwitch({
 }
 
 export default DarkLightModeSwitch;
-
