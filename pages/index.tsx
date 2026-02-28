@@ -475,13 +475,13 @@ const AuditTrailSection = ({
   const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
 
   const handleAuditLog = () => {
-    const logs = auditRef.current?.getAuditLogs() ?? [];
+    const logs = auditRef.current?.getAuditLogs?.() ?? [];
     const next = [...logs].reverse();
     setAuditLogs(next);
   };
 
   const openAuditDrawer = () => {
-    const logs = auditRef.current?.getAuditLogs() ?? [];
+    const logs = auditRef.current?.getAuditLogs?.() ?? [];
     setAuditLogs([...logs].reverse());
     setAuditDrawerOpen(true);
   };
@@ -491,7 +491,7 @@ const AuditTrailSection = ({
   };
 
   const handleClearAudit = () => {
-    auditRef.current?.clearAuditLogs();
+    auditRef.current?.clearAuditLogs?.();
     setAuditLogs([]);
   };
 
