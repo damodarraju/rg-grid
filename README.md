@@ -11,7 +11,9 @@
 - **URL State Sync** — `page` and `pageSize` reflected in query params; browser back/forward works
 - **Column Resizing** — Drag the `⁞` handle; double-click to reset
 - **Column Reordering** — Drag column headers to reorder; drag outside to hide
+- **Row Reordering** — Drag the handle column to reorder rows (sorting must be cleared)
 - **Loading Skeletons** — Animated placeholder rows during data fetch
+- **Sticky Header & Footer** — Header and pagination stay pinned while the body scrolls
 - **Fully Typed** — TypeScript generics throughout; ships with `.d.ts` declarations
 - **Token-based Design System** — 60+ semantic CSS variables; fully customizable without touching component code
 - **Light & Dark Themes** — Opt-in via `.rg-theme-light` / `.rg-theme-dark` — zero media-query coupling
@@ -73,6 +75,29 @@ export default function Page() {
     />
   );
 }
+```
+
+## Row Reordering
+
+Rows can be reordered by dragging the handle column. Reordering is disabled while a sort is active (click a sorted header to clear the sort). For best stability, provide a unique row id.
+
+```tsx
+<RGGrid
+  data={data}
+  columns={columns}
+  rowReorderable
+  showRowDragHandle
+  getRowId={(row) => row.id}
+/>
+```
+
+## Scrollable Body
+
+The table body scrolls within a capped-height container while the header stays sticky. Pagination remains visible below the scrollable body. By default it uses `min(720px, calc(100svh - 220px))` to keep the grid body scrollable on smaller screens. Control the max height via `maxBodyHeight`.
+
+```tsx
+<RGGrid data={data} columns={columns} maxBodyHeight={520} />
+<RGGrid data={data} columns={columns} maxBodyHeight="60vh" />
 ```
 
 ## Theming

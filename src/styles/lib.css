@@ -161,7 +161,7 @@
   font-size: var(--rg-font-size-body);
   line-height: var(--rg-line-height-body);
   color: var(--rg-text-primary);
-  background-color: var(--rg-bg-canvas);
+  background-color: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }

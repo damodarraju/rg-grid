@@ -1,4 +1,11 @@
-import React, { useState, useRef, useEffect, ReactElement } from "react";
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  ReactElement,
+  useCallback,
+  useMemo,
+} from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -11,6 +18,7 @@ import {
   ChevronsLeft,
   Search,
   SearchX,
+  GripVertical,
 } from "lucide-react";
 import PrimaryButton from "./button/primaryButton";
 import { Input } from "./input";
@@ -37,6 +45,10 @@ export type AdvancedTableProps<T> = {
   defaultPageSize?: number;
   sortable?: boolean;
   resizable?: boolean;
+  rowReorderable?: boolean;
+  showRowDragHandle?: boolean;
+  getRowId?: (row: T, index: number) => string | number;
+  maxBodyHeight?: number | string;
   pagination?: boolean;
   searchRightSideElement?: ReactElement;
   loading?: boolean;
@@ -106,6 +118,10 @@ export default function AdvancedTable<T extends Record<string, any>>({
   defaultPageSize = 10,
   sortable = true,
   resizable = true,
+  rowReorderable = true,
+  showRowDragHandle = true,
+  getRowId,
+  maxBodyHeight,
   pagination = true,
   searchRightSideElement,
   loading = false,
@@ -161,6 +177,11 @@ export default function AdvancedTable<T extends Record<string, any>>({
   const [isRouterReady, setIsRouterReady] = useState(false);
   const safeColumns = Array.isArray(columns) ? columns : [];
   const safeData = Array.isArray(data) ? data : [];
+  const [tableData, setTableData] = useState<T[]>(safeData);
+  const resolvedMaxBodyHeight =
+    typeof maxBodyHeight === "number"
+      ? `${maxBodyHeight}px`
+      : maxBodyHeight || "min(720px, calc(100svh - 220px))";
 
   const [sortConfig, setSortConfig] = useState<{
     key: string;
@@ -186,6 +207,15 @@ export default function AdvancedTable<T extends Record<string, any>>({
   const draggedColumn = useRef<string | null>(null);
   const dragOverColumn = useRef<string | null>(null);
   const isDragging = useRef(false);
+  const draggedRowId = useRef<string | null>(null);
+  const isRowDragging = useRef(false);
+  const [dragOverRowId, setDragOverRowId] = useState<string | null>(null);
+  const [draggingRowId, setDraggingRowId] = useState<string | null>(null);
+  const rowIdMapRef = useRef(new WeakMap<object, string>());
+  const rowIdCounter = useRef(0);
+  const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
+  const flipPositionsRef = useRef<Map<string, number> | null>(null);
+  const lastReorderTargetRef = useRef<string | null>(null);
 
   const [activeFilters, setActiveFilters] = useState<Record<string, string[]>>(
     {},
@@ -201,6 +231,92 @@ export default function AdvancedTable<T extends Record<string, any>>({
   });
 
   const storedRowsPerPageRef = useRef<number | "all">(defaultPageSize);
+
+  useEffect(() => {
+    setTableData(safeData);
+  }, [safeData]);
+
+  const rowObjectIndexMap = useMemo(() => {
+    const map = new WeakMap<object, number>();
+    tableData.forEach((row, idx) => {
+      if (row && typeof row === "object") {
+        map.set(row as object, idx);
+      }
+    });
+    return map;
+  }, [tableData]);
+
+
+
+  const captureRowPositions = () => {
+    const positions = new Map<string, number>();
+    rowRefs.current.forEach((rowEl, id) => {
+      positions.set(id, rowEl.getBoundingClientRect().top);
+    });
+    return positions;
+  };
+
+  useEffect(() => {
+    if (!flipPositionsRef.current) return;
+
+    const previousPositions = flipPositionsRef.current;
+    flipPositionsRef.current = null;
+
+    const animatedRows: Array<() => void> = [];
+
+    rowRefs.current.forEach((rowEl, id) => {
+      const prevTop = previousPositions.get(id);
+      if (prevTop === undefined) return;
+
+      const nextTop = rowEl.getBoundingClientRect().top;
+      const delta = prevTop - nextTop;
+
+      if (delta === 0) return;
+
+      rowEl.style.transition = "transform 0s";
+      rowEl.style.transform = `translateY(${delta}px)`;
+
+      animatedRows.push(() => {
+        rowEl.style.transition = "transform 180ms ease";
+        rowEl.style.transform = "";
+      });
+    });
+
+    if (animatedRows.length === 0) return;
+
+    requestAnimationFrame(() => {
+      animatedRows.forEach((animate) => animate());
+    });
+  }, [tableData]);
+
+  const resolveRowId = useCallback(
+    (row: T, index: number) => {
+      const resolved = getRowId?.(row, index);
+      if (resolved !== undefined && resolved !== null) {
+        return String(resolved);
+      }
+
+      if (row && typeof row === "object") {
+        const candidate = (row as any)?.id ?? (row as any)?.key;
+        if (candidate !== undefined && candidate !== null) {
+          return String(candidate);
+        }
+
+        const existing = rowIdMapRef.current.get(row as object);
+        if (existing) return existing;
+        const generated = `row-${rowIdCounter.current++}`;
+        rowIdMapRef.current.set(row as object, generated);
+        return generated;
+      }
+
+      if (row !== undefined && row !== null) {
+        return String(row);
+      }
+
+      return String(index);
+    },
+    [getRowId],
+  );
 
   // Sync initial state from URL/localStorage after mount to avoid SSR mismatch
   useEffect(() => {
@@ -308,6 +424,7 @@ export default function AdvancedTable<T extends Record<string, any>>({
 
   // Handle row click
   const handleRowClick = (row: T, index: number) => {
+    if (isRowDragging.current) return;
     if (handleRowClicked) {
       handleRowClicked(row, index, null);
     }
@@ -354,23 +471,28 @@ export default function AdvancedTable<T extends Record<string, any>>({
   // Sorting
   const handleSort = (colKey: string) => {
     if (!sortable) return;
-    const direction =
-      sortConfig.key === colKey && sortConfig.direction === "asc"
-        ? "desc"
-        : "asc";
-    setSortConfig({ key: colKey, direction });
+    if (sortConfig.key === colKey) {
+      if (sortConfig.direction === "asc") {
+        setSortConfig({ key: colKey, direction: "desc" });
+      } else {
+        setSortConfig({ key: "", direction: "asc" });
+      }
+      return;
+    }
+    setSortConfig({ key: colKey, direction: "asc" });
   };
 
-  const sortedData = [...safeData].sort((a, b) => {
-    if (!sortConfig.key) return 0;
-    const valA = getValue(a, sortConfig.key) ?? "";
-    const valB = getValue(b, sortConfig.key) ?? "";
-    return (
-      String(valA).localeCompare(String(valB), undefined, {
-        numeric: true,
-      }) * (sortConfig.direction === "asc" ? 1 : -1)
-    );
-  });
+  const sortedData = sortConfig.key
+    ? [...tableData].sort((a, b) => {
+        const valA = getValue(a, sortConfig.key) ?? "";
+        const valB = getValue(b, sortConfig.key) ?? "";
+        return (
+          String(valA).localeCompare(String(valB), undefined, {
+            numeric: true,
+          }) * (sortConfig.direction === "asc" ? 1 : -1)
+        );
+      })
+    : [...tableData];
 
   // Filtering
   const filteredData = sortedData.filter((row) =>
@@ -414,6 +536,7 @@ export default function AdvancedTable<T extends Record<string, any>>({
   const paginatedData = pagination
     ? searchedData.slice(startIndex, startIndex + effectiveRowsPerPage)
     : searchedData;
+
 
   // Resize column
   const handleResize = (
@@ -544,13 +667,135 @@ export default function AdvancedTable<T extends Record<string, any>>({
   };
 
   const getUniqueValues = (colKey: string): string[] => {
-    if (!safeData.length) return [];
-    const values = safeData.flatMap((row) => {
+    if (!tableData.length) return [];
+    const values = tableData.flatMap((row) => {
       const value = getValue(row, colKey);
       if (Array.isArray(value)) return value.map((v) => v?.name || String(v));
       return value ? [String(value)] : [];
     });
     return [...new Set(values)];
+  };
+
+  const canReorderRows = rowReorderable && !sortConfig.key;
+  const showRowHandle = rowReorderable && showRowDragHandle;
+  const rowHandleWidth = 36;
+
+  const cleanupRowDrag = () => {
+    draggedRowId.current = null;
+    isRowDragging.current = false;
+    lastReorderTargetRef.current = null;
+    setDragOverRowId(null);
+    setDraggingRowId(null);
+  };
+
+  const handleRowDragStart = (e: React.DragEvent, rowId: string) => {
+    if (!canReorderRows) return;
+    const target = e.target as HTMLElement;
+    if (
+      target.closest(
+        "button, a, input, select, textarea, [data-row-no-drag]",
+      ) &&
+      !target.closest("[data-row-drag-handle]")
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    draggedRowId.current = rowId;
+    isRowDragging.current = true;
+    setDraggingRowId(rowId);
+    e.dataTransfer.effectAllowed = "move";
+    try {
+      e.dataTransfer.setData("text/plain", rowId);
+    } catch {
+      // noop
+    }
+  };
+
+  const handleRowDragOver = (e: React.DragEvent, rowId: string) => {
+    if (!isRowDragging.current || !canReorderRows || !draggedRowId.current) {
+      return;
+    }
+    e.preventDefault();
+    if (dragOverRowId !== rowId) {
+      setDragOverRowId(rowId);
+    }
+
+    const sourceRowId = draggedRowId.current;
+    if (sourceRowId === rowId) return;
+    if (lastReorderTargetRef.current === rowId) return;
+    lastReorderTargetRef.current = rowId;
+
+    flipPositionsRef.current = captureRowPositions();
+    setTableData((prev) => {
+      const idToIndex = new Map<string, number>();
+      prev.forEach((row, idx) => {
+        idToIndex.set(resolveRowId(row, idx), idx);
+      });
+
+      const fromIndex = idToIndex.get(sourceRowId);
+      const toIndex = idToIndex.get(rowId);
+
+      if (
+        fromIndex === undefined ||
+        toIndex === undefined ||
+        fromIndex === toIndex
+      ) {
+        return prev;
+      }
+
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  };
+
+  const handleRowDrop = (e: React.DragEvent, targetRowId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (!draggedRowId.current || draggedRowId.current === targetRowId) {
+      cleanupRowDrag();
+      return;
+    }
+
+    if (lastReorderTargetRef.current === targetRowId) {
+      cleanupRowDrag();
+      return;
+    }
+
+    const sourceRowId = draggedRowId.current;
+    flipPositionsRef.current = captureRowPositions();
+
+    setTableData((prev) => {
+      const idToIndex = new Map<string, number>();
+      prev.forEach((row, idx) => {
+        idToIndex.set(resolveRowId(row, idx), idx);
+      });
+
+      const fromIndex = idToIndex.get(sourceRowId);
+      const toIndex = idToIndex.get(targetRowId);
+
+      if (
+        fromIndex === undefined ||
+        toIndex === undefined ||
+        fromIndex === toIndex
+      ) {
+        return prev;
+      }
+
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+
+    cleanupRowDrag();
+  };
+
+  const handleRowDragEnd = () => {
+    cleanupRowDrag();
   };
 
   const handleFilterIconClick = (
@@ -559,9 +804,16 @@ export default function AdvancedTable<T extends Record<string, any>>({
   ) => {
     e.stopPropagation();
     const rect = e.currentTarget.getBoundingClientRect();
+    const viewportWidth =
+      typeof window !== "undefined" ? window.innerWidth : rect.right + 16;
+    const popoverWidth = 220; // minWidth(200) + padding; used for clamping
+    const gutter = 12;
+    const rawLeft = rect.left + window.scrollX;
+    const maxLeft = window.scrollX + viewportWidth - popoverWidth - gutter;
+    const clampedLeft = Math.max(gutter, Math.min(rawLeft, maxLeft));
     setPopoverPosition({
       top: rect.bottom + window.scrollY + 4,
-      left: rect.left + window.scrollX,
+      left: clampedLeft,
     });
     setOpenFilterCol(openFilterCol === colKey ? null : colKey);
   };
@@ -648,19 +900,23 @@ export default function AdvancedTable<T extends Record<string, any>>({
   }, []);
 
   return (
-    <div className={`rg-grid${showThemeSwitch ? ` rg-theme-${theme}` : ""}`}>
+    <div
+      className={`rg-grid overflow-x-hidden${
+        showThemeSwitch ? ` rg-theme-${theme}` : ""
+      }`}
+    >
       <div ref={containerRef} className="w-full relative">
         {/* Search */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-3 mt-4">
-          <div className="flex items-center gap-3 w-full">
-            <div className="relative flex-auto max-w-sm">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-2 sm:gap-3 mt-4">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full">
+            <div className="relative flex-1 min-w-[200px] w-full sm:max-w-sm">
               <Search
                 size={15}
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-grey-300 pointer-events-none"
               />
               <Input
                 placeholder="Search…"
-                className="pl-9 bg-white rounded-lg border border-grey-100 py-2 text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400"
+                className="pl-9 bg-white rounded-lg border border-grey-100 py-2 text-xs sm:text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400"
                 onChange={(e) => {
                   setSearchTerm(e.target.value);
                   isUserAction.current = true;
@@ -710,266 +966,386 @@ export default function AdvancedTable<T extends Record<string, any>>({
         )}
 
         {/* Table Card: table + pagination unified */}
-        <div className="rounded-xl border border-grey-100 shadow-sm overflow-hidden">
-          <div ref={tableRef} className="w-full overflow-x-auto">
-            <table className="table-fixed w-full bg-white">
-              <colgroup>
-                {orderedColumns.map((col, idx) => {
-                  const baseWidth = columnWidths[col.key as string];
-                  if (idx === orderedColumns.length - 1) {
+        <div className="rounded-xl border border-grey-100 shadow-sm overflow-hidden bg-[var(--rg-bg-surface)]">
+          <div
+            ref={tableRef}
+            className="w-full relative overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--rg-bg-surface)]"
+            style={{
+              maxHeight: resolvedMaxBodyHeight,
+              WebkitOverflowScrolling: "touch",
+              touchAction: "pan-y",
+            }}
+          >
+            <div
+              className="w-full max-w-full overflow-x-auto overscroll-x-contain touch-pan-x"
+              style={{ WebkitOverflowScrolling: "touch" }}
+            >
+              <table className="table-fixed min-w-full w-max sm:w-full">
+                <colgroup>
+                  {showRowHandle && (
+                    <col
+                      style={{
+                        width: `${rowHandleWidth}px`,
+                        minWidth: `${rowHandleWidth}px`,
+                      }}
+                    />
+                  )}
+                  {orderedColumns.map((col, idx) => {
+                    const baseWidth = columnWidths[col.key as string];
+                    if (idx === orderedColumns.length - 1) {
+                      return (
+                        <col
+                          key={String(col.key)}
+                          style={{
+                            width: "auto",
+                            minWidth: `${col.minWidth || 80}px`,
+                          }}
+                        />
+                      );
+                    }
                     return (
                       <col
                         key={String(col.key)}
                         style={{
-                          width: "auto",
+                          width: `${baseWidth}px`,
                           minWidth: `${col.minWidth || 80}px`,
                         }}
                       />
                     );
-                  }
-                  return (
-                    <col
-                      key={String(col.key)}
-                      style={{
-                        width: `${baseWidth}px`,
-                        minWidth: `${col.minWidth || 80}px`,
-                      }}
-                    />
-                  );
-                })}
-              </colgroup>
-              <thead className="sticky top-0 z-10">
-                <tr className="bg-white-200 text-left border-b border-grey-100">
-                  {orderedColumns.map((col) => (
-                    <th
-                      key={String(col.key)}
-                      className={`relative whitespace-nowrap overflow-hidden ${
-                        dragOverColumn.current === String(col.key) &&
-                        isDragging.current
-                          ? "bg-primary-100"
-                          : ""
-                      }`}
-                      style={{
-                        minWidth: `${col.minWidth || 80}px`,
-                        maxWidth: `${col.maxWidth || 500}px`,
-                      }}
-                      draggable
-                      onDragStart={(e) => handleDragStart(e, String(col.key))}
-                      onDragOver={(e) => handleDragOver(e, String(col.key))}
-                      onDrop={(e) => handleDrop(e, String(col.key))}
-                      onDragEnd={handleDragEnd}
-                    >
-                      <div className="group flex justify-between items-center px-4 py-3 cursor-move">
-                        <div
-                          className={`flex items-center gap-1.5 truncate flex-1 min-w-0 ${
-                            col.sortable !== false
-                              ? "cursor-pointer select-none"
-                              : ""
-                          } ${
-                            col.align === "center"
-                              ? "justify-center"
-                              : col.align === "right"
-                                ? "justify-end"
+                  })}
+                </colgroup>
+                <thead className="sticky top-0 z-20">
+                  <tr className="bg-white-200 text-left border-b border-grey-100">
+                    {showRowHandle && (
+                      <th
+                        className="px-2 sm:px-3 py-2.5 sm:py-3 text-center text-grey-300"
+                        aria-label="Reorder"
+                      >
+                        <GripVertical
+                          size={14}
+                          className="inline-block text-[var(--rg-text-subtle)]"
+                        />
+                        <span className="sr-only">Reorder</span>
+                      </th>
+                    )}
+                    {orderedColumns.map((col) => (
+                      <th
+                        key={String(col.key)}
+                        className={`relative whitespace-nowrap overflow-hidden ${
+                          dragOverColumn.current === String(col.key) &&
+                          isDragging.current
+                            ? "bg-primary-100"
+                            : ""
+                        }`}
+                        style={{
+                          minWidth: `${col.minWidth || 80}px`,
+                          maxWidth: `${col.maxWidth || 500}px`,
+                        }}
+                        draggable
+                        onDragStart={(e) => handleDragStart(e, String(col.key))}
+                        onDragOver={(e) => handleDragOver(e, String(col.key))}
+                        onDrop={(e) => handleDrop(e, String(col.key))}
+                        onDragEnd={handleDragEnd}
+                      >
+                        <div className="group flex justify-between items-center px-3 sm:px-4 py-2.5 sm:py-3 cursor-move">
+                          <div
+                            className={`flex items-center gap-1.5 truncate flex-1 min-w-0 ${
+                              col.sortable !== false
+                                ? "cursor-pointer select-none"
                                 : ""
-                          }`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (col.sortable !== false) {
-                              handleSort(String(col.key));
-                            }
-                          }}
-                        >
-                          <span className="truncate text-xs font-semibold text-grey-300 uppercase tracking-wider">
-                            {col.label}
-                          </span>
-                          {sortable && col.sortable !== false ? (
-                            sortConfig.key === String(col.key) ? (
-                              sortConfig.direction === "asc" ? (
+                            } ${
+                              col.align === "center"
+                                ? "justify-center"
+                                : col.align === "right"
+                                  ? "justify-end"
+                                  : ""
+                            }`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (col.sortable !== false) {
+                                handleSort(String(col.key));
+                              }
+                            }}
+                          >
+                            <span className="truncate text-[11px] sm:text-xs font-semibold text-grey-300 uppercase tracking-wider">
+                              {col.label}
+                            </span>
+                            {sortable && col.sortable !== false ? (
+                              sortConfig.key === String(col.key) ? (
+                                sortConfig.direction === "asc" ? (
+                                  <ArrowUp
+                                    size={13}
+                                    className="text-primary-400 flex-shrink-0"
+                                  />
+                                ) : (
+                                  <ArrowDown
+                                    size={13}
+                                    className="text-primary-400 flex-shrink-0"
+                                  />
+                                )
+                              ) : (
                                 <ArrowUp
                                   size={13}
-                                  className="text-primary-400 flex-shrink-0"
-                                />
-                              ) : (
-                                <ArrowDown
-                                  size={13}
-                                  className="text-primary-400 flex-shrink-0"
+                                  className="text-grey-200 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity duration-150"
                                 />
                               )
-                            ) : (
-                              <ArrowUp
-                                size={13}
-                                className="text-grey-200 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity duration-150"
+                            ) : null}
+                          </div>
+                          {col.showFilter && (
+                            <div
+                              data-filter-icon
+                              className="flex-shrink-0 mr-4 sm:mr-5 ml-1"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <ListFilter
+                                size={14}
+                                className={`cursor-pointer transition-colors ${
+                                  (activeFilters[String(col.key)] || [])
+                                    .length > 0
+                                    ? "text-primary-400"
+                                    : "text-grey-300 hover:text-dark-300"
+                                }`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleFilterIconClick(e, String(col.key));
+                                }}
                               />
-                            )
-                          ) : null}
+                            </div>
+                          )}
                         </div>
-                        {col.showFilter && (
+                        {col.resizable !== false && (
                           <div
-                            data-filter-icon
-                            className="flex-shrink-0 mr-5 ml-1"
-                            onClick={(e) => e.stopPropagation()}
+                            data-resize-handle
+                            className="absolute top-0 right-0 h-full w-4 flex items-center justify-center cursor-col-resize z-10 hover:bg-grey-100 transition-colors"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleResize(
+                                String(col.key),
+                                e,
+                                col.minWidth || 80,
+                                col.maxWidth || 500,
+                              );
+                            }}
+                            onDoubleClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleResizeDoubleClick(String(col.key));
+                            }}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                            }}
+                            onDragStart={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                            }}
+                            title="Drag to resize · double-click to reset"
+                            draggable={false}
                           >
-                            <ListFilter
-                              size={14}
-                              className={`cursor-pointer transition-colors ${
-                                (activeFilters[String(col.key)] || []).length >
-                                0
-                                  ? "text-primary-400"
-                                  : "text-grey-300 hover:text-dark-300"
-                              }`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleFilterIconClick(e, String(col.key));
-                              }}
+                            <Tally1
+                              size={16}
+                              className="text-grey-200 pointer-events-none"
                             />
                           </div>
                         )}
-                      </div>
-                      {col.resizable !== false && (
-                        <div
-                          data-resize-handle
-                          className="absolute top-0 right-0 h-full w-4 flex items-center justify-center cursor-col-resize z-10 hover:bg-grey-100 transition-colors"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            handleResize(
-                              String(col.key),
-                              e,
-                              col.minWidth || 80,
-                              col.maxWidth || 500,
-                            );
-                          }}
-                          onDoubleClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            handleResizeDoubleClick(String(col.key));
-                          }}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                          }}
-                          onDragStart={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                          }}
-                          title="Drag to resize · double-click to reset"
-                          draggable={false}
-                        >
-                          <Tally1
-                            size={16}
-                            className="text-grey-200 pointer-events-none"
-                          />
-                        </div>
-                      )}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-grey-100">
-                {loading ? (
-                  [...Array(effectiveRowsPerPage)].map((_, i) => (
-                    <tr key={`skeleton-${i}`} className="animate-pulse">
-                      {orderedColumns.map((_, idx) => (
-                        <td key={idx} className="px-4 py-3.5">
-                          <div
-                            className={`h-3.5 bg-grey-100 rounded-full ${
-                              idx % 4 === 0
-                                ? "w-2/5"
-                                : idx % 4 === 1
-                                  ? "w-3/4"
-                                  : idx % 4 === 2
-                                    ? "w-1/2"
-                                    : "w-2/3"
-                            }`}
-                          />
-                        </td>
-                      ))}
-                    </tr>
-                  ))
-                ) : paginatedData.length > 0 ? (
-                  paginatedData.map((row, rowIndex) => (
-                    <tr
-                      key={rowIndex}
-                      className={`bg-white transition-colors duration-100 hover:bg-white-150 ${
-                        handleRowClicked ? "cursor-pointer" : ""
-                      }`}
-                      onClick={() => handleRowClick(row, rowIndex)}
-                    >
-                      {orderedColumns.map((col) => {
-                        let value = getValue(row, String(col.key));
-                        if (Array.isArray(value)) {
-                          value = value
-                            .map((item) => item?.name || String(item))
-                            .join(", ");
-                        }
-                        if (
-                          value === undefined ||
-                          value === null ||
-                          value === ""
-                        ) {
-                          value = "-";
-                        }
-
-                        return (
-                          <td
-                            key={String(col.key)}
-                            className={`px-4 py-3 text-sm whitespace-nowrap overflow-hidden text-ellipsis${
-                              col.align === "center"
-                                ? " text-center"
-                                : col.align === "right"
-                                  ? " text-right"
-                                  : " text-left"
-                            }`}
-                          >
-                            {(() => {
-                              try {
-                                return col.render
-                                  ? col.render(value, row)
-                                  : value;
-                              } catch (e) {
-                                console.error("Render error:", e);
-                                return value || "-";
-                              }
-                            })()}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td
-                      colSpan={orderedColumns.length}
-                      className="py-16 text-center"
-                    >
-                      <div className="flex flex-col items-center gap-3">
-                        <SearchX
-                          size={40}
-                          strokeWidth={1.25}
-                          className="text-grey-200"
-                        />
-                        <div>
-                          <p className="text-sm font-medium text-grey-300">
-                            No results found
-                          </p>
-                          <p className="text-xs text-grey-200 mt-1">
-                            Try adjusting your search or filters
-                          </p>
-                        </div>
-                      </div>
-                    </td>
+                      </th>
+                    ))}
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+
+                <tbody className="divide-y divide-grey-100">
+                  {loading ? (
+                    [...Array(effectiveRowsPerPage)].map((_, i) => (
+                      <tr key={`skeleton-${i}`} className="animate-pulse">
+                        {showRowHandle && (
+                          <td className="px-2 sm:px-3 py-2.5 sm:py-3.5">
+                            <div className="h-3 w-3 rounded-full bg-grey-100" />
+                          </td>
+                        )}
+                        {orderedColumns.map((_, idx) => (
+                          <td
+                            key={idx}
+                            className="px-3 sm:px-4 py-2.5 sm:py-3.5"
+                          >
+                            <div
+                              className={`h-3.5 bg-grey-100 rounded-full ${
+                                idx % 4 === 0
+                                  ? "w-2/5"
+                                  : idx % 4 === 1
+                                    ? "w-3/4"
+                                    : idx % 4 === 2
+                                      ? "w-1/2"
+                                      : "w-2/3"
+                              }`}
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    ))
+                  ) : paginatedData.length > 0 ? (
+                    paginatedData.map((row, rowIndex) => {
+                      const absoluteRowIndex = startIndex + rowIndex;
+                      const rowId =
+                        row && typeof row === "object"
+                          ? resolveRowId(
+                              row,
+                              rowObjectIndexMap.get(row as object) ??
+                                absoluteRowIndex,
+                            )
+                          : resolveRowId(row, absoluteRowIndex);
+                      const isRowDragOver = dragOverRowId === rowId;
+                      const isRowDraggingActive = draggingRowId === rowId;
+                      return (
+                        <tr
+                          key={rowId}
+                          ref={(node) => {
+                            if (node) {
+                              rowRefs.current.set(rowId, node);
+                            } else {
+                              rowRefs.current.delete(rowId);
+                            }
+                          }}
+                          draggable={canReorderRows && !showRowHandle}
+                          onDragStart={
+                            showRowHandle
+                              ? undefined
+                              : (e) => handleRowDragStart(e, rowId)
+                          }
+                          onDragEnd={
+                            showRowHandle ? undefined : () => handleRowDragEnd()
+                          }
+                          onDragOver={(e) => handleRowDragOver(e, rowId)}
+                          onDrop={(e) => handleRowDrop(e, rowId)}
+                          aria-grabbed={isRowDraggingActive}
+                          title={
+                            canReorderRows && !showRowHandle
+                              ? "Drag to reorder row"
+                              : rowReorderable
+                                ? "Clear sorting to reorder rows"
+                                : undefined
+                          }
+                          className={`bg-white transition-colors duration-100 hover:bg-white-150 ${
+                            handleRowClicked ? "cursor-pointer" : ""
+                          } ${
+                            canReorderRows && !showRowHandle
+                              ? "cursor-grab active:cursor-grabbing"
+                              : ""
+                          } ${
+                            isRowDragOver ? "bg-primary-100" : ""
+                          } ${isRowDraggingActive ? "opacity-60" : ""}`}
+                          onClick={() => handleRowClick(row, rowIndex)}
+                        >
+                          {showRowHandle && (
+                            <td className="px-2 sm:px-3 py-2.5 sm:py-3 text-center">
+                              <button
+                                type="button"
+                                className={`inline-flex items-center justify-center p-0.5 bg-transparent border-0 shadow-none focus:outline-none focus-visible:ring-0 ${
+                                  canReorderRows
+                                    ? "cursor-grab text-[var(--rg-text-subtle)] hover:text-[var(--rg-text-primary)] active:cursor-grabbing"
+                                    : "cursor-not-allowed text-[var(--rg-text-placeholder)]"
+                                }`}
+                                data-row-drag-handle
+                                draggable={canReorderRows}
+                                onDragStart={(e) =>
+                                  handleRowDragStart(e, rowId)
+                                }
+                                onDragEnd={handleRowDragEnd}
+                                onClick={(e) => e.stopPropagation()}
+                                onMouseDown={(e) => e.stopPropagation()}
+                                aria-label={
+                                  canReorderRows
+                                    ? "Reorder row"
+                                    : "Clear sorting to reorder rows"
+                                }
+                                title={
+                                  canReorderRows
+                                    ? "Drag to reorder row"
+                                    : "Clear sorting to reorder rows"
+                                }
+                              >
+                                <GripVertical size={14} />
+                              </button>
+                            </td>
+                          )}
+                          {orderedColumns.map((col) => {
+                            let value = getValue(row, String(col.key));
+                            if (Array.isArray(value)) {
+                              value = value
+                                .map((item) => item?.name || String(item))
+                                .join(", ");
+                            }
+                            if (
+                              value === undefined ||
+                              value === null ||
+                              value === ""
+                            ) {
+                              value = "-";
+                            }
+
+                            return (
+                              <td
+                                key={String(col.key)}
+                                className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm whitespace-normal sm:whitespace-nowrap break-words overflow-hidden text-ellipsis${
+                                  col.align === "center"
+                                    ? " text-center"
+                                    : col.align === "right"
+                                      ? " text-right"
+                                      : " text-left"
+                                }`}
+                              >
+                                {(() => {
+                                  try {
+                                    return col.render
+                                      ? col.render(value, row)
+                                      : value;
+                                  } catch (e) {
+                                    console.error("Render error:", e);
+                                    return value || "-";
+                                  }
+                                })()}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td
+                        colSpan={
+                          orderedColumns.length + (showRowHandle ? 1 : 0)
+                        }
+                        className="py-16 text-center"
+                      >
+                        <div className="flex flex-col items-center gap-3">
+                          <SearchX
+                            size={40}
+                            strokeWidth={1.25}
+                            className="text-grey-200"
+                          />
+                          <div>
+                            <p className="text-sm font-medium text-grey-300">
+                              No results found
+                            </p>
+                            <p className="text-xs text-grey-200 mt-1">
+                              Try adjusting your search or filters
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* Pagination */}
           {pagination && (
-            <div className="bg-white border-t border-grey-100 px-5 py-3 flex flex-col sm:flex-row justify-end items-center gap-6">
+            <div className="bg-white border-t border-grey-100 px-3 sm:px-5 py-3 flex flex-col sm:flex-row sm:justify-end items-start sm:items-center gap-3 sm:gap-6">
               <div className="flex items-center gap-2">
-                <span className="text-xs text-grey-300 font-medium">
+                <span className="text-[11px] sm:text-xs text-grey-300 font-medium">
                   Rows per page
                 </span>
                 <RowsPerPageDropdown
@@ -983,7 +1359,7 @@ export default function AdvancedTable<T extends Record<string, any>>({
                   }}
                 />
               </div>
-              <div className="text-xs text-grey-300 font-medium tabular-nums">
+              <div className="text-[11px] sm:text-xs text-grey-300 font-medium tabular-nums">
                 {searchedData.length > 0
                   ? rowsPerPage === "all"
                     ? `All ${searchedData.length} results`
@@ -1009,9 +1385,8 @@ export default function AdvancedTable<T extends Record<string, any>>({
                     icon={<ChevronLeft size={15} />}
                     text=""
                   />
-                  <span className="text-xs text-dark-200 font-medium px-2 tabular-nums">
-                    {currentPage} /{" "}
-                    {Math.ceil(searchedData.length / rowsPerPage) || 1}
+                  <span className="text-[11px] sm:text-xs text-dark-200 font-medium px-2 tabular-nums">
+                    {currentPage} / {Math.ceil(searchedData.length / rowsPerPage) || 1}
                   </span>
                   <PrimaryButton
                     disabled={currentPage * rowsPerPage >= searchedData.length}
@@ -1036,7 +1411,6 @@ export default function AdvancedTable<T extends Record<string, any>>({
             </div>
           )}
         </div>
-
         {/* Filter Popover — rendered via portal; wrapped in .rg-grid to keep scoped styles */}
         {openFilterCol &&
           createPortal(

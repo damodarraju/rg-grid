@@ -19,6 +19,10 @@ type AdvancedTableProps<T> = {
     defaultPageSize?: number;
     sortable?: boolean;
     resizable?: boolean;
+    rowReorderable?: boolean;
+    showRowDragHandle?: boolean;
+    getRowId?: (row: T, index: number) => string | number;
+    maxBodyHeight?: number | string;
     pagination?: boolean;
     searchRightSideElement?: ReactElement;
     loading?: boolean;
@@ -29,7 +33,7 @@ type AdvancedTableProps<T> = {
      *  <div className="rg-theme-dark"><RGGrid ... showThemeSwitch={false} /></div> */
     showThemeSwitch?: boolean;
 };
-declare function AdvancedTable<T extends Record<string, any>>({ data, columns, defaultPageSize, sortable, resizable, pagination, searchRightSideElement, loading, handleRowClicked, storageKey, showThemeSwitch, }: AdvancedTableProps<T>): react_jsx_runtime.JSX.Element;
+declare function AdvancedTable<T extends Record<string, any>>({ data, columns, defaultPageSize, sortable, resizable, rowReorderable, showRowDragHandle, getRowId, maxBodyHeight, pagination, searchRightSideElement, loading, handleRowClicked, storageKey, showThemeSwitch, }: AdvancedTableProps<T>): react_jsx_runtime.JSX.Element;
 
 type DarkLightModeSwitchProps = {
     /** Storage key for persisting theme preference. Defaults to "rg-theme" */
