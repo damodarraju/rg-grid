@@ -14,6 +14,7 @@
 - **Row Reordering** — Drag the handle column to reorder rows (sorting must be cleared)
 - **Loading Skeletons** — Animated placeholder rows during data fetch
 - **Sticky Header & Footer** — Header and pagination stay pinned while the body scrolls
+- **Audit Trail** — Track editable cell changes with timestamps and user context
 - **Fully Typed** — TypeScript generics throughout; ships with `.d.ts` declarations
 - **Token-based Design System** — 60+ semantic CSS variables; fully customizable without touching component code
 - **Light & Dark Themes** — Opt-in via `.rg-theme-light` / `.rg-theme-dark` — zero media-query coupling
@@ -191,6 +192,32 @@ const { getCellMeta } = useGridRules(data, rules, {
 
 const meta = getCellMeta("row-1", "email");
 ```
+
+## Audit Trail
+
+Track editable cell changes with an audit log. Enable auditing with `audit.enabled` and optionally provide `getUser`. You can access logs via `getAuditLogs()` or stream them using `onAuditLog`.
+
+```tsx
+import { RGGrid } from "@rg-grid/rg-grid";
+import type { RGGridHandle } from "@rg-grid/rg-grid";
+
+const gridRef = useRef<RGGridHandle>(null);
+
+<RGGrid
+  ref={gridRef}
+  data={data}
+  columns={columns}
+  audit={{ enabled: true, getUser: () => "ops@rggrid.com" }}
+  onAuditLog={(log) => console.log("Audit log", log)}
+  showRecentEdits
+/>;
+
+const logs = gridRef.current?.getAuditLogs() ?? [];
+gridRef.current?.clearAuditLogs();
+```
+
+To make cells editable, set `editable: true` on a column.
+Inline edits are triggered on double-click and saved on blur or Enter.
 
 ## Scrollable Body
 
@@ -414,6 +441,11 @@ export default function Header() {
 | ------------------------ | ------------------------------ | ----------------------- | --------------------------------------------------------------------------------------------------- |
 | `data`                   | `T[]`                          | `[]`                    | Array of row data objects                                                                           |
 | `columns`                | `Column<T>[]`                  | `[]`                    | Column definitions (see below)                                                                      |
+| `audit`                  | `{ enabled: boolean; getUser?: () => string }` | — | Enable audit trail logging and provide user context                              |
+| `onAuditLog`             | `(log: AuditLog) => void`      | —                       | Called whenever an audit log is recorded                                                            |
+| `onAuditLogsChange`      | `(logs: AuditLog[]) => void`   | —                       | Called whenever the audit log list changes                                                          |
+| `editable`               | `boolean`                      | `false`                 | Enable inline editing for columns without `editable` set                                             |
+| `showRecentEdits`        | `boolean`                      | `false`                 | Show a small recent-edits panel below the grid when audit is enabled                                 |
 | `defaultPageSize`        | `number`                       | `10`                    | Initial rows per page                                                                               |
 | `sortable`               | `boolean`                      | `true`                  | Enable/disable column sorting                                                                       |
 | `resizable`              | `boolean`                      | `true`                  | Enable/disable column resizing                                                                      |
@@ -433,6 +465,7 @@ type Column<T> = {
   label: string;
   sortable?: boolean; // default: inherits table-level sortable
   resizable?: boolean; // default: true
+  editable?: boolean; // enable inline editing for this column
   showFilter?: boolean; // shows checkbox filter popover
   width?: number; // fixed pixel width
   minWidth?: number; // default: 80
@@ -450,6 +483,7 @@ type Column<T> = {
 import { RGGrid } from "@rg-grid/rg-grid"; // ✅ preferred table alias
 import { AdvancedTable } from "@rg-grid/rg-grid"; // ✅ legacy alias — kept for existing consumers
 import { DarkLightModeSwitch } from "@rg-grid/rg-grid"; // ✅ standalone theme toggle
+import { useAuditTrail } from "@rg-grid/rg-grid"; // ✅ audit hook
 ```
 
 ### Types
@@ -460,6 +494,7 @@ import type { AdvancedTableProps } from "@rg-grid/rg-grid"; // ✅ legacy alias
 import type { Column } from "@rg-grid/rg-grid";
 import type { DarkLightModeSwitchProps } from "@rg-grid/rg-grid";
 import type { Rule, RuleAction, RuleCondition, RuleContext } from "@rg-grid/rg-grid";
+import type { AuditLog, AuditConfig, AuditTrailApi, RGGridHandle } from "@rg-grid/rg-grid";
 ```
 
 ## Support

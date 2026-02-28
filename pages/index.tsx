@@ -1,5 +1,10 @@
-import AdvancedTable, { Column } from "@/components/advancedTable";
+import { useRef, useState } from "react";
+import AdvancedTable, {
+  Column,
+  type RGGridHandle,
+} from "@/components/advancedTable";
 import type { Rule } from "@/hooks/useGridRules";
+import type { AuditLog } from "@/hooks/useAuditTrail";
 
 type Account = {
   id: number;
@@ -274,7 +279,15 @@ const daysUntil = (value: string) => {
   return Math.ceil(diff / (1000 * 60 * 60 * 24));
 };
 
-const COLUMNS: Column<Account>[] = [
+const formatTimestamp = (timestamp: number) =>
+  new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(timestamp));
+
+const BASE_COLUMNS: Column<Account>[] = [
   { key: "id", label: "ID", sortable: true, width: 70, align: "center" },
   { key: "company", label: "Company", sortable: true },
   { key: "domain", label: "Domain", sortable: true },
@@ -292,12 +305,11 @@ const COLUMNS: Column<Account>[] = [
       </span>
     ),
   },
-  { key: "seats", label: "Seats", sortable: true, align: "right" },
+  { key: "seats", label: "Seats", sortable: true },
   {
     key: "mrr",
     label: "MRR",
     sortable: true,
-    align: "right",
     render: (value) => formatCurrency(Number(value)),
   },
   {
@@ -330,6 +342,161 @@ const COLUMNS: Column<Account>[] = [
   },
   { key: "region", label: "Region", sortable: true, showFilter: true },
 ];
+
+const EDITABLE_KEYS = new Set(["domain", "owner", "seats", "mrr", "renewal"]);
+
+type AuditTrailSectionProps = {
+  data: Account[];
+  columns: Column<Account>[];
+  showRecentEdits?: boolean;
+};
+
+const AuditTrailSection = ({
+  data,
+  columns,
+  showRecentEdits = true,
+}: AuditTrailSectionProps) => {
+  const auditRef = useRef<RGGridHandle>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
+
+  const handleAuditLog = () => {
+    const logs = auditRef.current?.getAuditLogs() ?? [];
+    const next = [...logs].reverse();
+    setAuditLogs(next);
+  };
+
+  const openAuditDrawer = () => {
+    const logs = auditRef.current?.getAuditLogs() ?? [];
+    setAuditLogs([...logs].reverse());
+    setAuditDrawerOpen(true);
+  };
+
+  const closeAuditDrawer = () => {
+    setAuditDrawerOpen(false);
+  };
+
+  const handleClearAudit = () => {
+    auditRef.current?.clearAuditLogs();
+    setAuditLogs([]);
+  };
+
+  return (
+    <section className="space-y-3">
+      <div>
+        <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+          Editable + Audit Trail
+        </h2>
+        <p className="text-xs text-grey-300 dark:text-slate-400">
+          Double-click editable cells to update. Edited cells are flagged.
+        </p>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-grey-300 dark:text-slate-400">
+          <span>Audit logs: {auditLogs.length}</span>
+          <button
+            type="button"
+            onClick={openAuditDrawer}
+            className="text-primary-400 hover:text-primary-500 underline underline-offset-2"
+          >
+            Open audit drawer
+          </button>
+        </div>
+      </div>
+      <AdvancedTable<Account>
+        ref={auditRef}
+        data={data}
+        columns={columns}
+        audit={{ enabled: true, getUser: () => "ops@rggrid.com" }}
+        onAuditLog={handleAuditLog}
+        showRecentEdits={showRecentEdits}
+        defaultPageSize={8}
+        pagination
+        sortable
+        resizable
+        rowReorderable={false}
+      />
+
+      {auditDrawerOpen && (
+        <div className="fixed inset-0 z-50">
+          <div
+            className="absolute inset-0 bg-black/30"
+            onClick={closeAuditDrawer}
+          />
+          <aside className="absolute right-0 top-0 h-full w-full max-w-sm bg-white dark:bg-slate-900 border-l border-grey-100 dark:border-slate-800 shadow-xl flex flex-col">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-grey-100 dark:border-slate-800">
+              <div>
+                <p className="text-sm font-semibold text-dark-200 dark:text-slate-100">
+                  Audit Trail
+                </p>
+                <p className="text-xs text-grey-300 dark:text-slate-400">
+                  {auditLogs.length} changes tracked
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleClearAudit}
+                  className="text-xs text-grey-300 hover:text-dark-200 dark:hover:text-slate-100"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={closeAuditDrawer}
+                  className="text-xs text-grey-300 hover:text-dark-200 dark:hover:text-slate-100"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+              {auditLogs.length === 0 ? (
+                <p className="text-xs text-grey-300">
+                  No audit logs yet. Edit a cell to record a change.
+                </p>
+              ) : (
+                auditLogs.map((log, index) => (
+                  <div
+                    key={`${log.rowId}-${log.column}-${log.timestamp}-${index}`}
+                    className="rounded-lg border border-grey-100 dark:border-slate-800 p-3 bg-white-100 dark:bg-slate-950"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs text-grey-300 dark:text-slate-400">
+                          Row #{log.rowId} · {log.column}
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                          <span className="text-grey-200 dark:text-slate-400 line-through">
+                            {String(log.oldValue)}
+                          </span>
+                          <span className="text-grey-200 dark:text-slate-400">
+                            →
+                          </span>
+                          <span className="text-dark-200 dark:text-slate-100 font-semibold">
+                            {String(log.newValue)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-xs text-grey-200 dark:text-slate-400 text-right whitespace-nowrap">
+                        {formatTimestamp(log.timestamp)}
+                      </div>
+                    </div>
+                    <div className="mt-2 text-xs text-grey-300 dark:text-slate-400">
+                      Edited by {log.user ?? "unknown"}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+    </section>
+  );
+};
+const EDITABLE_COLUMNS: Column<Account>[] = BASE_COLUMNS.map((col) => {
+  const key = String(col.key);
+  return EDITABLE_KEYS.has(key) ? { ...col, editable: true } : col;
+});
 
 const WATCHLIST = new Set(["fraudlabs.io", "shadowit.co"]);
 
@@ -366,7 +533,9 @@ const RULES: Rule<Account>[] = [
   {
     column: "domain",
     condition: async (value, _row, ctx) => {
-      const domain = String(value || "").trim().toLowerCase();
+      const domain = String(value || "")
+        .trim()
+        .toLowerCase();
       if (!domain) return false;
       try {
         await delay(160, ctx.signal);
@@ -440,46 +609,75 @@ export default function Home() {
           column resizing
         </p>
       </div>
-      <div className="space-y-10">
+
+      <div className="space-y-12">
         <section className="space-y-3">
           <div>
             <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
-              With Rules Engine
+              Basic Table
             </h2>
             <p className="text-xs text-grey-300 dark:text-slate-400">
-              Validations include async watchlist checks, renewal risk, and plan
-              limits.
+              Core grid features only.
             </p>
           </div>
           <AdvancedTable<Account>
             data={SAMPLE_DATA}
-            columns={COLUMNS}
-            rules={RULES}
-            defaultPageSize={10}
+            columns={BASE_COLUMNS}
+            defaultPageSize={8}
             pagination
             sortable
             resizable
+            rowReorderable={false}
           />
         </section>
 
         <section className="space-y-3">
           <div>
             <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
-              Without Rules Engine
+              Row Reordering
             </h2>
             <p className="text-xs text-grey-300 dark:text-slate-400">
-              Same dataset, standard grid visuals only.
+              Drag the handle to reorder rows (sorting disabled).
             </p>
           </div>
           <AdvancedTable<Account>
             data={SAMPLE_DATA}
-            columns={COLUMNS}
-            defaultPageSize={10}
+            columns={BASE_COLUMNS}
+            defaultPageSize={8}
+            pagination
+            sortable={false}
+            resizable
+            rowReorderable
+            showRowDragHandle
+          />
+        </section>
+
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+              Rule Engine
+            </h2>
+            <p className="text-xs text-grey-300 dark:text-slate-400">
+              Async watchlist checks, renewal risk, and plan limits.
+            </p>
+          </div>
+          <AdvancedTable<Account>
+            data={SAMPLE_DATA}
+            columns={BASE_COLUMNS}
+            rules={RULES}
+            defaultPageSize={8}
             pagination
             sortable
             resizable
+            rowReorderable={false}
           />
         </section>
+
+        <AuditTrailSection
+          data={SAMPLE_DATA}
+          columns={EDITABLE_COLUMNS}
+          showRecentEdits={false}
+        />
       </div>
     </main>
   );
