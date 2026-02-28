@@ -259,8 +259,37 @@ function AdvancedTableInner<T extends Record<string, any>>(
   //                                 (e.g. <div className="rg-theme-light">) is respected.
   //                                 For the detached portal we detect html.dark instead.
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [externalTheme, setExternalTheme] = useState<
+    "light" | "dark" | null
+  >(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLDivElement>(null);
+  const [scrollContainer, setScrollContainer] =
+    useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    const node = containerRef.current;
+    if (!node) return;
+    const ancestor = node.parentElement?.closest(
+      ".rg-theme-light, .rg-theme-dark",
+    );
+    if (ancestor?.classList.contains("rg-theme-dark")) {
+      setExternalTheme("dark");
+      return;
+    }
+    if (ancestor?.classList.contains("rg-theme-light")) {
+      setExternalTheme("light");
+      return;
+    }
+    setExternalTheme(null);
+  }, []);
+
+  useEffect(() => {
+    if (externalTheme) {
+      setTheme(externalTheme);
+      return;
+    }
+
     if (!showThemeSwitch) {
       // External theme control: detect from the html element so the portal matches.
       // Do NOT read localStorage — the wrapper class is the source of truth.
@@ -292,7 +321,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
     } catch {
       // localStorage may be blocked — fall back to light
     }
-  }, [showThemeSwitch]);
+  }, [showThemeSwitch, externalTheme]);
 
   // Framework-agnostic readiness flag — resolves after first client paint
   const [isRouterReady, setIsRouterReady] = useState(false);
@@ -322,11 +351,6 @@ function AdvancedTableInner<T extends Record<string, any>>(
     defaultPageSize,
   );
   const [searchTerm, setSearchTerm] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
-  const tableRef = useRef<HTMLDivElement>(null);
-  const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(
-    null,
-  );
   const isInitialMount = useRef(true);
   const isUserAction = useRef(false); // Track user-initiated changes
   const draggedColumn = useRef<string | null>(null);
@@ -370,6 +394,8 @@ function AdvancedTableInner<T extends Record<string, any>>(
   useEffect(() => {
     setScrollContainer(tableRef.current);
   }, []);
+
+  const effectiveShowThemeSwitch = showThemeSwitch && !externalTheme;
 
   useEffect(() => {
     tableDataRef.current = tableData;
@@ -1260,7 +1286,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
   return (
     <div
       className={`rg-grid overflow-x-hidden${
-        showThemeSwitch ? ` rg-theme-${theme}` : ""
+        effectiveShowThemeSwitch ? ` rg-theme-${theme}` : ""
       }`}
     >
       <div ref={containerRef} className="w-full relative">
@@ -1282,8 +1308,10 @@ function AdvancedTableInner<T extends Record<string, any>>(
               />
             </div>
             {searchRightSideElement}
-            {/* Theme switch — hidden when showThemeSwitch={false} */}
-            {showThemeSwitch && <DarkLightModeSwitch onChange={setTheme} />}
+            {/* Theme switch — hidden when external theme wrapper is detected */}
+            {effectiveShowThemeSwitch && (
+              <DarkLightModeSwitch onChange={setTheme} />
+            )}
           </div>
         </div>
 
