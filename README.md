@@ -359,6 +359,10 @@ import type { Column } from "@rg-grid/rg-grid";
 import type { DarkLightModeSwitchProps } from "@rg-grid/rg-grid";
 ```
 
+## Support
+
+If RGGrid saves you time, you can support development: [Buy me a coffee](https://buymeacoffee.com/rajugundu)
+
 ## Notes
 
 - The `localStorage` warning during `next build` is expected: Next.js pre-renders pages on the server where `localStorage` is unavailable. The component handles this gracefully with a `try/catch` fallback.
