@@ -340,19 +340,6 @@ type Column<T> = {
 };
 ```
 
-## Building from source
-
-```bash
-npm run build:lib   # outputs ESM, CJS, .d.ts, and dist/styles.css
-npm run dev         # start the Next.js demo at http://localhost:3000
-```
-
-## Publishing (when ready)
-
-1. Bump the version in `package.json`
-2. Run `npm run build:lib`
-3. Run `npm publish`
-
 ## Exports
 
 ### Components

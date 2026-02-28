@@ -5,10 +5,11 @@ export default defineConfig({
   format: ["esm", "cjs"],
   dts: true,
   splitting: false,
-  sourcemap: true,
+  sourcemap: false,
+  minify: true,
   clean: true,
   outDir: "dist",
   tsconfig: "tsconfig.build.json",
-  external: ["react", "react-dom"],
+  external: ["react", "react-dom", "lucide-react", "clsx", "tailwind-merge"],
   treeshake: true,
 });
