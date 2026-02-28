@@ -23,6 +23,10 @@ export type {
 export { useAuditTrail } from "./hooks/useAuditTrail";
 export type { AuditLog, AuditConfig, AuditTrailApi } from "./hooks/useAuditTrail";
 
+// ─── Workflow states ─────────────────────────────────────────────────────────
+export { useWorkflow } from "./hooks/useWorkflow";
+export type { WorkflowConfig, WorkflowApi } from "./hooks/useWorkflow";
+
 // ─── Legacy aliases (backward compatible) ────────────────────────────────────
 export { default as AdvancedTable } from "./components/advancedTable";
 export type {

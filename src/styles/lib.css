@@ -379,6 +379,97 @@
   font-size: var(--rg-font-size-body);
 }
 
+.rg-grid .rg-workflow-pill {
+  border: none;
+  background: transparent;
+  padding: var(--rg-pill-padding-y) var(--rg-pill-padding-x);
+  border-radius: var(--rg-radius-pill);
+  cursor: pointer;
+}
+.rg-grid .rg-workflow-pill:focus-visible {
+  outline: 2px solid var(--rg-border-strong);
+  outline-offset: 2px;
+}
+.rg-grid .rg-workflow-pill:hover {
+  filter: brightness(0.98);
+}
+.rg-grid .rg-workflow-caret {
+  color: var(--rg-text-subtle);
+}
+
+/* Workflow state popover */
+.rg-grid .rg-workflow-popover {
+  position: absolute;
+  z-index: 9999;
+  min-width: 220px;
+  max-width: 260px;
+  padding: 12px;
+  border-radius: var(--rg-radius-md);
+  border: 1px solid var(--rg-border-strong);
+  background-color: var(--rg-bg-surface);
+  box-shadow: var(--rg-shadow-dropdown);
+}
+.rg-grid .rg-workflow-popover-header {
+  font-size: var(--rg-font-size-caption);
+  font-weight: var(--rg-font-weight-label);
+  color: var(--rg-text-subtle);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.rg-grid .rg-workflow-popover-current {
+  margin-top: 8px;
+  margin-bottom: 10px;
+}
+.rg-grid .rg-workflow-popover-label {
+  font-size: var(--rg-font-size-caption);
+  color: var(--rg-text-muted);
+  margin-bottom: 6px;
+}
+.rg-grid .rg-workflow-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--rg-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--rg-text-secondary);
+  font-size: var(--rg-font-size-body);
+  cursor: pointer;
+  transition:
+    background-color var(--rg-motion-fast) var(--rg-motion-ease),
+    border-color var(--rg-motion-fast) var(--rg-motion-ease);
+}
+.rg-grid .rg-workflow-option:hover {
+  background-color: var(--rg-bg-chip-hover);
+  border-color: var(--rg-border-subtle);
+}
+.rg-grid .rg-workflow-option:focus-visible {
+  outline: 2px solid var(--rg-border-strong);
+  outline-offset: 2px;
+}
+.rg-grid .rg-workflow-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: var(--rg-status-neutral-text);
+  border: 1px solid var(--rg-border-subtle);
+}
+.rg-grid .rg-workflow-dot[data-status="success"] {
+  background-color: var(--rg-status-success-text);
+}
+.rg-grid .rg-workflow-dot[data-status="warning"] {
+  background-color: var(--rg-status-warning-text);
+}
+.rg-grid .rg-workflow-dot[data-status="danger"],
+.rg-grid .rg-workflow-dot[data-status="error"] {
+  background-color: var(--rg-status-danger-text);
+}
+.rg-grid .rg-workflow-dot[data-status="info"] {
+  background-color: var(--rg-status-info-text);
+}
+
 /* Rule tooltip */
 .rg-grid .rg-rule-tooltip {
   position: absolute;

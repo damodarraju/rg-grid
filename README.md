@@ -15,6 +15,7 @@
 - **Loading Skeletons** — Animated placeholder rows during data fetch
 - **Sticky Header & Footer** — Header and pagination stay pinned while the body scrolls
 - **Audit Trail** — Track editable cell changes with timestamps and user context
+- **Workflow States** — Define allowed status transitions and optionally change state inline
 - **Fully Typed** — TypeScript generics throughout; ships with `.d.ts` declarations
 - **Token-based Design System** — 60+ semantic CSS variables; fully customizable without touching component code
 - **Light & Dark Themes** — Opt-in via `.rg-theme-light` / `.rg-theme-dark` — zero media-query coupling
@@ -218,6 +219,31 @@ gridRef.current?.clearAuditLogs();
 
 To make cells editable, set `editable: true` on a column.
 Inline edits are triggered on double-click and saved on blur or Enter.
+
+## Workflow States
+
+Define a workflow for a status column and allow only valid transitions. The workflow column renders with built-in status pills; click or double-click the pill to open a popover of valid next states.
+
+```tsx
+const workflow = {
+  column: "status",
+  states: ["draft", "review", "approved", "rejected"],
+  transitions: {
+    draft: ["review"],
+    review: ["approved", "rejected"],
+    rejected: ["review"],
+  },
+};
+
+<RGGrid
+  data={data}
+  columns={columns}
+  workflow={workflow}
+  onStateChange={(row, newState) => console.log("State changed:", row, newState)}
+/>;
+```
+
+> Optional: set `workflow.allowTransitions = false` to render the workflow state without the dropdown.
 
 ## Scrollable Body
 
@@ -456,6 +482,8 @@ export default function Header() {
 | `storageKey`             | `string`                       | `'table_rows_per_page'` | localStorage key for persisted page size                                                            |
 | `showThemeSwitch`        | `boolean`                      | `true`                  | `false` hides the toggle **and** stops reading `localStorage` — the wrapper class governs the theme |
 | `rules`                  | `Rule<T>[]`                    | —                       | Conditional cell rules with visual indicators and tooltips                                          |
+| `workflow`               | `{ column: string; states: string[]; transitions: Record<string, string[]>; allowTransitions?: boolean }` | — | Workflow state config for a status column                                                           |
+| `onStateChange`          | `(row: T, newState: string) => void` | —                | Called after a workflow state transition is applied                                                 |
 
 ### Column definition
 
@@ -484,6 +512,7 @@ import { RGGrid } from "@rg-grid/rg-grid"; // ✅ preferred table alias
 import { AdvancedTable } from "@rg-grid/rg-grid"; // ✅ legacy alias — kept for existing consumers
 import { DarkLightModeSwitch } from "@rg-grid/rg-grid"; // ✅ standalone theme toggle
 import { useAuditTrail } from "@rg-grid/rg-grid"; // ✅ audit hook
+import { useWorkflow } from "@rg-grid/rg-grid"; // ✅ workflow hook
 ```
 
 ### Types
@@ -495,6 +524,7 @@ import type { Column } from "@rg-grid/rg-grid";
 import type { DarkLightModeSwitchProps } from "@rg-grid/rg-grid";
 import type { Rule, RuleAction, RuleCondition, RuleContext } from "@rg-grid/rg-grid";
 import type { AuditLog, AuditConfig, AuditTrailApi, RGGridHandle } from "@rg-grid/rg-grid";
+import type { WorkflowConfig, WorkflowApi } from "@rg-grid/rg-grid";
 ```
 
 ## Support

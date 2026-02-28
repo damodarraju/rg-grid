@@ -20,6 +20,7 @@ import {
   Search,
   SearchX,
   GripVertical,
+  ChevronDown,
 } from "lucide-react";
 import PrimaryButton from "./button/primaryButton";
 import { Input } from "./input";
@@ -32,6 +33,10 @@ import {
   type AuditLog,
   type AuditConfig,
 } from "../hooks/useAuditTrail";
+import {
+  useWorkflow,
+  type WorkflowConfig,
+} from "../hooks/useWorkflow";
 
 export type Column<T> = {
   key: keyof T | string;
@@ -61,6 +66,8 @@ export type AdvancedTableProps<T> = {
   editable?: boolean;
   showRecentEdits?: boolean;
   rules?: Rule<T>[];
+  workflow?: WorkflowConfig<T>;
+  onStateChange?: (row: T, newState: string) => void;
   defaultPageSize?: number;
   sortable?: boolean;
   resizable?: boolean;
@@ -130,6 +137,52 @@ const coerceValue = (raw: string, previous: any) => {
   return raw;
 };
 
+type WorkflowTone = "success" | "warning" | "danger" | "info" | "neutral";
+
+const formatWorkflowState = (value: string) => {
+  if (!value) return "Unassigned";
+  return value
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+};
+
+const resolveWorkflowTone = (value: string): WorkflowTone => {
+  if (!value) return "neutral";
+  const normalized = value.toLowerCase();
+  if (
+    normalized.includes("approve") ||
+    normalized.includes("active") ||
+    normalized.includes("success") ||
+    normalized.includes("complete")
+  ) {
+    return "success";
+  }
+  if (
+    normalized.includes("reject") ||
+    normalized.includes("denied") ||
+    normalized.includes("error") ||
+    normalized.includes("fail")
+  ) {
+    return "danger";
+  }
+  if (
+    normalized.includes("review") ||
+    normalized.includes("pending") ||
+    normalized.includes("risk") ||
+    normalized.includes("hold")
+  ) {
+    return "warning";
+  }
+  if (
+    normalized.includes("draft") ||
+    normalized.includes("info") ||
+    normalized.includes("queued")
+  ) {
+    return "info";
+  }
+  return "neutral";
+};
+
 // Helper: Flatten object for searching
 const flattenRow = (row: any): string =>
   Object.entries(row)
@@ -179,6 +232,8 @@ function AdvancedTableInner<T extends Record<string, any>>(
     editable = false,
     showRecentEdits = false,
     rules,
+    workflow,
+    onStateChange,
     defaultPageSize = 10,
     sortable = true,
     resizable = true,
@@ -288,6 +343,16 @@ function AdvancedTableInner<T extends Record<string, any>>(
   } | null>(null);
   const [editingValue, setEditingValue] = useState("");
   const editInputRef = useRef<HTMLInputElement>(null);
+  const [workflowPopover, setWorkflowPopover] = useState<{
+    rowId: string;
+    column: string;
+    row: T;
+    currentState: string;
+    options: string[];
+    top: number;
+    left: number;
+  } | null>(null);
+  const workflowPopoverRef = useRef<HTMLDivElement>(null);
 
   const [activeFilters, setActiveFilters] = useState<Record<string, string[]>>(
     {},
@@ -327,6 +392,9 @@ function AdvancedTableInner<T extends Record<string, any>>(
     isCellEdited,
     auditLogs,
   } = useAuditTrail(auditConfig);
+
+  const workflowApi = useWorkflow<T>(workflow, { getValue });
+  const workflowColumnKey = workflow ? String(workflow.column) : null;
 
   const recentAuditLogs = useMemo(() => {
     if (!showRecentEdits) return [];
@@ -387,6 +455,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
   useEffect(() => {
     const handleScroll = () => {
       setRuleTooltip(null);
+      setWorkflowPopover(null);
     };
     const node = tableRef.current;
     if (node) {
@@ -1030,6 +1099,87 @@ function AdvancedTableInner<T extends Record<string, any>>(
 
     setEditingCell(null);
   };
+  
+  const closeWorkflowPopover = useCallback(() => {
+    setWorkflowPopover(null);
+  }, []);
+
+  const openWorkflowPopover = useCallback(
+    (
+      event: React.MouseEvent<HTMLElement>,
+      rowId: string,
+      row: T,
+      columnKey: string,
+    ) => {
+      if (!workflowApi || !workflow) return;
+      const currentState = workflowApi.getState(row);
+      const options = workflowApi.getAllowedTransitions(currentState);
+      if (!workflowApi.allowTransitions || options.length === 0) return;
+
+      if (
+        workflowPopover &&
+        workflowPopover.rowId === rowId &&
+        workflowPopover.column === columnKey
+      ) {
+        setWorkflowPopover(null);
+        return;
+      }
+
+      const rect = event.currentTarget.getBoundingClientRect();
+      const viewportWidth =
+        typeof window !== "undefined" ? window.innerWidth : rect.right + 16;
+      const popoverWidth = 220;
+      const gutter = 12;
+      const rawLeft = rect.left + window.scrollX;
+      const maxLeft = window.scrollX + viewportWidth - popoverWidth - gutter;
+      const clampedLeft = Math.max(gutter, Math.min(rawLeft, maxLeft));
+
+      setWorkflowPopover({
+        rowId,
+        column: columnKey,
+        row,
+        currentState,
+        options,
+        top: rect.bottom + window.scrollY + 8,
+        left: clampedLeft,
+      });
+    },
+    [workflowApi, workflow, workflowPopover],
+  );
+
+  const handleWorkflowChange = useCallback(
+    (rowId: string, row: T, columnKey: string, nextState: string) => {
+      if (!workflowApi || !workflow) return;
+
+      const currentState = workflowApi.getState(row);
+      if (!nextState || currentState === nextState) return;
+      if (workflow.states.length > 0 && !workflow.states.includes(nextState)) {
+        return;
+      }
+      if (!workflowApi.canTransition(currentState, nextState)) return;
+
+      const nextRow = setValue(row, columnKey, nextState);
+
+      setTableData((prev) =>
+        prev.map((item, idx) => {
+          const currentRowId = resolveRowId(item, idx);
+          if (currentRowId !== rowId) return item;
+          return nextRow;
+        }),
+      );
+
+      recordChange({
+        rowId,
+        column: columnKey,
+        oldValue: currentState,
+        newValue: nextState,
+      });
+
+      onStateChange?.(nextRow, nextState);
+      setWorkflowPopover(null);
+    },
+    [workflowApi, workflow, recordChange, onStateChange, resolveRowId],
+  );
 
   const handleFilterIconClick = (
     e: React.MouseEvent<SVGSVGElement, MouseEvent>,
@@ -1077,6 +1227,12 @@ function AdvancedTableInner<T extends Record<string, any>>(
         !popoverRef.current.contains(event.target as Node)
       ) {
         setOpenFilterCol(null);
+      }
+      if (
+        workflowPopoverRef.current &&
+        !workflowPopoverRef.current.contains(event.target as Node)
+      ) {
+        setWorkflowPopover(null);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -1519,8 +1675,13 @@ function AdvancedTableInner<T extends Record<string, any>>(
                               value = "-";
                             }
 
+                            const isWorkflowColumn =
+                              workflowColumnKey === columnKey &&
+                              Boolean(workflowApi);
+
                             const isEditable =
-                              (col.editable ?? editable) === true;
+                              (col.editable ?? editable) === true &&
+                              !isWorkflowColumn;
                             const isEditing =
                               editingCell?.rowId === rowId &&
                               editingCell?.column === columnKey;
@@ -1604,6 +1765,69 @@ function AdvancedTableInner<T extends Record<string, any>>(
                                 ) : (
                                   (() => {
                                     try {
+                                      if (isWorkflowColumn && workflowApi) {
+                                        const currentState =
+                                          workflowApi.getState(row);
+                                        const allowedTransitions =
+                                          workflowApi.getAllowedTransitions(
+                                            currentState,
+                                          );
+                                        const canEditState =
+                                          workflowApi.allowTransitions &&
+                                          currentState &&
+                                          allowedTransitions.length > 0;
+                                        const tone = resolveWorkflowTone(
+                                          currentState,
+                                        );
+                                        const pillLabel =
+                                          formatWorkflowState(currentState);
+                                        if (!canEditState) {
+                                          return (
+                                            <span
+                                              className="rg-status"
+                                              data-status={tone}
+                                            >
+                                              {pillLabel}
+                                            </span>
+                                          );
+                                        }
+
+                                        return (
+                                          <button
+                                            type="button"
+                                            className="rg-status rg-workflow-pill"
+                                            data-status={tone}
+                                            onClick={(event) => {
+                                              event.stopPropagation();
+                                              openWorkflowPopover(
+                                                event,
+                                                rowId,
+                                                row,
+                                                columnKey,
+                                              );
+                                            }}
+                                            onDoubleClick={(event) => {
+                                              event.stopPropagation();
+                                              openWorkflowPopover(
+                                                event,
+                                                rowId,
+                                                row,
+                                                columnKey,
+                                              );
+                                            }}
+                                            onMouseDown={(event) =>
+                                              event.stopPropagation()
+                                            }
+                                            aria-label="Edit workflow state"
+                                          >
+                                            <span>{pillLabel}</span>
+                                            <ChevronDown
+                                              size={12}
+                                              className="rg-workflow-caret"
+                                            />
+                                          </button>
+                                        );
+                                      }
                                       return col.render
                                         ? col.render(value, row)
                                         : value;
@@ -1803,6 +2027,58 @@ function AdvancedTableInner<T extends Record<string, any>>(
                       />
                       <span className="text-sm text-dark-200">{value}</span>
                     </label>
+                  ))}
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )}
+        {workflowPopover &&
+          createPortal(
+            <div className={`rg-grid rg-theme-${theme}`}>
+              <div
+                ref={workflowPopoverRef}
+                className="rg-workflow-popover"
+                style={{
+                  top: `${workflowPopover.top}px`,
+                  left: `${workflowPopover.left}px`,
+                }}
+                onMouseDown={(event) => event.stopPropagation()}
+              >
+                <div className="rg-workflow-popover-header">Workflow</div>
+                <div className="rg-workflow-popover-current">
+                  <span
+                    className="rg-status"
+                    data-status={resolveWorkflowTone(
+                      workflowPopover.currentState,
+                    )}
+                  >
+                    {formatWorkflowState(workflowPopover.currentState)}
+                  </span>
+                </div>
+                <div className="rg-workflow-popover-label">Move to</div>
+                <div className="space-y-1">
+                  {workflowPopover.options.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      className="rg-workflow-option"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleWorkflowChange(
+                          workflowPopover.rowId,
+                          workflowPopover.row,
+                          workflowPopover.column,
+                          option,
+                        );
+                      }}
+                    >
+                      <span>{formatWorkflowState(option)}</span>
+                      <span
+                        className="rg-workflow-dot"
+                        data-status={resolveWorkflowTone(option)}
+                      />
+                    </button>
                   ))}
                 </div>
               </div>
