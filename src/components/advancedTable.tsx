@@ -58,6 +58,7 @@ export type RGGridHandle = {
 export type AdvancedTableProps<T> = {
   data: T[];
   columns: Column<T>[];
+  theme?: "light" | "dark";
   audit?: AuditConfig;
   onAuditLog?: (log: AuditLog) => void;
   onAuditLogsChange?: (logs: AuditLog[]) => void;
@@ -225,6 +226,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
   {
     data = [],
     columns = [],
+    theme: themeProp,
     audit,
     onAuditLog,
     onAuditLogsChange,
@@ -255,38 +257,17 @@ function AdvancedTableInner<T extends Record<string, any>>(
   // When showThemeSwitch={true}  → reads/writes localStorage; applies rg-theme-{theme}
   //                                 directly on this wrapper.
   // When showThemeSwitch={false} → does NOT read localStorage and does NOT apply
-  //                                 rg-theme-* to this wrapper, so the ancestor class
-  //                                 (e.g. <div className="rg-theme-light">) is respected.
-  //                                 For the detached portal we detect html.dark instead.
+  //                                 rg-theme-* to this wrapper. For detached portals we
+  //                                 detect html.dark instead.
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [externalTheme, setExternalTheme] = useState<
-    "light" | "dark" | null
-  >(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
   const [scrollContainer, setScrollContainer] =
     useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const node = containerRef.current;
-    if (!node) return;
-    const ancestor = node.parentElement?.closest(
-      ".rg-theme-light, .rg-theme-dark",
-    );
-    if (ancestor?.classList.contains("rg-theme-dark")) {
-      setExternalTheme("dark");
-      return;
-    }
-    if (ancestor?.classList.contains("rg-theme-light")) {
-      setExternalTheme("light");
-      return;
-    }
-    setExternalTheme(null);
-  }, []);
-
-  useEffect(() => {
-    if (externalTheme) {
-      setTheme(externalTheme);
+    if (themeProp) {
+      setTheme(themeProp);
       return;
     }
 
@@ -321,7 +302,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
     } catch {
       // localStorage may be blocked — fall back to light
     }
-  }, [showThemeSwitch, externalTheme]);
+  }, [showThemeSwitch, themeProp]);
 
   // Framework-agnostic readiness flag — resolves after first client paint
   const [isRouterReady, setIsRouterReady] = useState(false);
@@ -395,7 +376,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
     setScrollContainer(tableRef.current);
   }, []);
 
-  const effectiveShowThemeSwitch = showThemeSwitch && !externalTheme;
+  const effectiveShowThemeSwitch = showThemeSwitch && !themeProp;
 
   useEffect(() => {
     tableDataRef.current = tableData;
@@ -1286,7 +1267,11 @@ function AdvancedTableInner<T extends Record<string, any>>(
   return (
     <div
       className={`rg-grid overflow-x-hidden${
-        effectiveShowThemeSwitch ? ` rg-theme-${theme}` : ""
+        themeProp
+          ? ` rg-theme-${themeProp}`
+          : effectiveShowThemeSwitch
+            ? ` rg-theme-${theme}`
+            : ""
       }`}
     >
       <div ref={containerRef} className="w-full relative">

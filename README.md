@@ -323,6 +323,17 @@ RGGrid ships with an explicit opt-in theme system. Add the class alongside `rg-g
 
 Themes work by **overriding scoped CSS variables** — no media queries, no global overrides. You can switch themes at runtime by toggling the class.
 
+### Theme via prop
+
+You can force the theme per-instance with the `theme` prop:
+
+```tsx
+<RGGrid ... theme="light" />
+<RGGrid ... theme="dark" />
+```
+
+When `theme` is provided, RGGrid will ignore wrapper classes and internal toggle state.
+
 ### Disabling the built-in toggle
 
 Pass `showThemeSwitch={false}` when you want to control the theme externally. This prop does two things:
@@ -518,6 +529,7 @@ export default function Header() {
 | ------------------------ | --------------------------------------------------------------------------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- |
 | `data`                   | `T[]`                                                                                                     | `[]`                    | Array of row data objects                                                                           |
 | `columns`                | `Column<T>[]`                                                                                             | `[]`                    | Column definitions (see below)                                                                      |
+| `theme`                  | `'light' \| 'dark'`                                                                                         | —                       | Force the grid theme via prop (overrides wrapper-based theming)                                      |
 | `audit`                  | `{ enabled: boolean; getUser?: () => string }`                                                            | —                       | Enable audit trail logging and provide user context                                                 |
 | `onAuditLog`             | `(log: AuditLog) => void`                                                                                 | —                       | Called whenever an audit log is recorded                                                            |
 | `onAuditLogsChange`      | `(logs: AuditLog[]) => void`                                                                              | —                       | Called whenever the audit log list changes                                                          |

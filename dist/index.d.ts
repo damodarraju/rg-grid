@@ -144,6 +144,7 @@ type RGGridHandle = {
 type AdvancedTableProps<T> = {
     data: T[];
     columns: Column<T>[];
+    theme?: "light" | "dark";
     audit?: AuditConfig;
     onAuditLog?: (log: AuditLog) => void;
     onAuditLogsChange?: (logs: AuditLog[]) => void;
