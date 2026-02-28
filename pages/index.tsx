@@ -19,6 +19,17 @@ type Account = {
   region: "NA" | "EMEA" | "APAC";
 };
 
+type WorkflowRequest = {
+  id: number;
+  request: string;
+  owner: string;
+  department: "Finance" | "Security" | "IT" | "Operations" | "Legal";
+  budget: number;
+  priority: "Low" | "Medium" | "High";
+  status: "draft" | "review" | "approved" | "rejected";
+  updated: string;
+};
+
 const SAMPLE_DATA: Account[] = [
   {
     id: 1001,
@@ -235,6 +246,109 @@ const SAMPLE_DATA: Account[] = [
     renewal: "2026-03-29",
     status: "At Risk",
     region: "EMEA",
+  },
+];
+
+const WORKFLOW_DATA: WorkflowRequest[] = [
+  {
+    id: 3201,
+    request: "Vendor onboarding: Orion Cloud",
+    owner: "Sienna Moore",
+    department: "Security",
+    budget: 18000,
+    priority: "High",
+    status: "review",
+    updated: "2026-02-18",
+  },
+  {
+    id: 3202,
+    request: "Quarterly budget reforecast",
+    owner: "Ethan Park",
+    department: "Finance",
+    budget: 42000,
+    priority: "Medium",
+    status: "draft",
+    updated: "2026-02-21",
+  },
+  {
+    id: 3203,
+    request: "SOC2 tooling renewal",
+    owner: "Maya Ortiz",
+    department: "Security",
+    budget: 9600,
+    priority: "High",
+    status: "approved",
+    updated: "2026-02-12",
+  },
+  {
+    id: 3204,
+    request: "Data warehouse upgrade",
+    owner: "Leo Tan",
+    department: "IT",
+    budget: 24000,
+    priority: "Medium",
+    status: "review",
+    updated: "2026-02-24",
+  },
+  {
+    id: 3205,
+    request: "Contract exception: Nimbus Health",
+    owner: "Priya Nair",
+    department: "Legal",
+    budget: 5200,
+    priority: "Low",
+    status: "rejected",
+    updated: "2026-02-05",
+  },
+  {
+    id: 3206,
+    request: "APAC support coverage",
+    owner: "Victor Ramos",
+    department: "Operations",
+    budget: 15000,
+    priority: "High",
+    status: "review",
+    updated: "2026-02-26",
+  },
+  {
+    id: 3207,
+    request: "CRM vendor consolidation",
+    owner: "Alina Gupta",
+    department: "Operations",
+    budget: 11000,
+    priority: "Medium",
+    status: "draft",
+    updated: "2026-02-17",
+  },
+  {
+    id: 3208,
+    request: "Pen-test engagement",
+    owner: "Haruto Sato",
+    department: "Security",
+    budget: 7800,
+    priority: "High",
+    status: "approved",
+    updated: "2026-02-10",
+  },
+  {
+    id: 3209,
+    request: "Billing automation project",
+    owner: "Elena Rossi",
+    department: "Finance",
+    budget: 13500,
+    priority: "Medium",
+    status: "review",
+    updated: "2026-02-20",
+  },
+  {
+    id: 3210,
+    request: "Legal review: EMEA reseller",
+    owner: "Jonas Weber",
+    department: "Legal",
+    budget: 6100,
+    priority: "Low",
+    status: "draft",
+    updated: "2026-02-25",
   },
 ];
 
@@ -498,6 +612,64 @@ const EDITABLE_COLUMNS: Column<Account>[] = BASE_COLUMNS.map((col) => {
   return EDITABLE_KEYS.has(key) ? { ...col, editable: true } : col;
 });
 
+const PRIORITY_STYLES: Record<WorkflowRequest["priority"], string> = {
+  Low: "bg-slate-50 text-slate-700 border border-slate-200",
+  Medium: "bg-amber-50 text-amber-700 border border-amber-200",
+  High: "bg-rose-50 text-rose-700 border border-rose-200",
+};
+
+const WORKFLOW_COLUMNS: Column<WorkflowRequest>[] = [
+  { key: "id", label: "ID", sortable: true, width: 70 },
+  { key: "request", label: "Request", sortable: true },
+  { key: "owner", label: "Owner", sortable: true },
+  {
+    key: "department",
+    label: "Department",
+    sortable: true,
+    showFilter: true,
+  },
+  {
+    key: "budget",
+    label: "Budget",
+    sortable: true,
+    render: (value) => formatCurrency(Number(value)),
+  },
+  {
+    key: "priority",
+    label: "Priority",
+    sortable: true,
+    render: (value) => (
+      <span
+        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${PRIORITY_STYLES[value as WorkflowRequest["priority"]]}`}
+      >
+        {value as string}
+      </span>
+    ),
+  },
+  {
+    key: "status",
+    label: "Status",
+    sortable: true,
+    showFilter: true,
+  },
+  {
+    key: "updated",
+    label: "Last Updated",
+    sortable: true,
+    render: (value) => formatDate(String(value)),
+  },
+];
+
+const WORKFLOW_CONFIG = {
+  column: "status",
+  states: ["draft", "review", "approved", "rejected"],
+  transitions: {
+    draft: ["review"],
+    review: ["approved", "rejected"],
+    rejected: ["review"],
+  },
+};
+
 const WATCHLIST = new Set(["fraudlabs.io", "shadowit.co"]);
 
 const delay = (ms: number, signal?: AbortSignal) =>
@@ -670,6 +842,30 @@ export default function Home() {
             sortable
             resizable
             rowReorderable={false}
+          />
+        </section>
+
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+              Workflow States
+            </h2>
+            <p className="text-xs text-grey-300 dark:text-slate-400">
+              Move requests through draft, review, approved, and rejected.
+            </p>
+          </div>
+          <AdvancedTable<WorkflowRequest>
+            data={WORKFLOW_DATA}
+            columns={WORKFLOW_COLUMNS}
+            workflow={WORKFLOW_CONFIG}
+            defaultPageSize={6}
+            pagination
+            sortable
+            resizable
+            rowReorderable={false}
+            onStateChange={(row, nextState) => {
+              console.log("Workflow updated:", row.id, nextState);
+            }}
           />
         </section>
 

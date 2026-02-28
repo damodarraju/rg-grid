@@ -59,6 +59,23 @@ type AuditTrailApi = {
 };
 declare const useAuditTrail: (config?: AuditConfig) => AuditTrailApi;
 
+type WorkflowConfig<T> = {
+    column: keyof T | string;
+    states: string[];
+    transitions: Record<string, string[]>;
+    allowTransitions?: boolean;
+};
+type WorkflowApi<T> = {
+    getState: (row: T) => string;
+    getAllowedTransitions: (state: string) => string[];
+    canTransition: (from: string, to: string) => boolean;
+    allowTransitions: boolean;
+};
+type UseWorkflowOptions<T> = {
+    getValue?: (row: T, column: string) => any;
+};
+declare const useWorkflow: <T>(workflow?: WorkflowConfig<T>, options?: UseWorkflowOptions<T>) => WorkflowApi<T> | null;
+
 type Column<T> = {
     key: keyof T | string;
     label: string;
@@ -85,6 +102,8 @@ type AdvancedTableProps<T> = {
     editable?: boolean;
     showRecentEdits?: boolean;
     rules?: Rule<T>[];
+    workflow?: WorkflowConfig<T>;
+    onStateChange?: (row: T, newState: string) => void;
     defaultPageSize?: number;
     sortable?: boolean;
     resizable?: boolean;
@@ -125,4 +144,4 @@ type DarkLightModeSwitchProps = {
  */
 declare function DarkLightModeSwitch({ storageKey, onChange, }?: DarkLightModeSwitchProps): react_jsx_runtime.JSX.Element;
 
-export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRuleMeta, type Column, DarkLightModeSwitch, type DarkLightModeSwitchProps, type GridRulesState, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, useAuditTrail, useGridRules };
+export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRuleMeta, type Column, DarkLightModeSwitch, type DarkLightModeSwitchProps, type GridRulesState, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type WorkflowApi, type WorkflowConfig, useAuditTrail, useGridRules, useWorkflow };
