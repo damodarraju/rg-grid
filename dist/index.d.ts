@@ -76,6 +76,53 @@ type UseWorkflowOptions<T> = {
 };
 declare const useWorkflow: <T>(workflow?: WorkflowConfig<T>, options?: UseWorkflowOptions<T>) => WorkflowApi<T> | null;
 
+type CellRenderContext<T> = {
+    row: T;
+    rowId: string;
+    column: Column<T>;
+    columnKey: string;
+    value: any;
+    rawValue: any;
+    isEditable: boolean;
+    isEditing: boolean;
+    theme: "light" | "dark";
+    updateCell: (rowId: string, columnKey: string, nextValue: any, source?: string) => {
+        previousRow: T;
+        nextRow: T;
+    } | null;
+    getValue: (row: T, columnKey: string) => any;
+};
+type CellRenderResult = {
+    className?: string;
+    dataAttrs?: Record<string, string | undefined>;
+    onMouseEnter?: React.MouseEventHandler<HTMLTableCellElement>;
+    onMouseLeave?: React.MouseEventHandler<HTMLTableCellElement>;
+    onClick?: React.MouseEventHandler<HTMLTableCellElement>;
+    onDoubleClick?: React.MouseEventHandler<HTMLTableCellElement>;
+    render?: (defaultRender: () => React.ReactNode) => React.ReactNode;
+    blockEdit?: boolean;
+};
+type DataChangeContext<T> = {
+    rowId: string;
+    columnKey: string;
+    oldValue: any;
+    newValue: any;
+    row: T;
+    previousRow: T;
+    source?: string;
+};
+type GridPluginHooks<T> = {
+    onCellRender?: (ctx: CellRenderContext<T>) => CellRenderResult | void;
+    onDataChange?: (ctx: DataChangeContext<T>) => void;
+    renderOverlay?: () => React.ReactNode;
+    renderBelow?: () => React.ReactNode;
+};
+type GridPlugin<T> = {
+    name: string;
+    hooks?: GridPluginHooks<T>;
+    api?: Record<string, any>;
+};
+
 type Column<T> = {
     key: keyof T | string;
     label: string;
@@ -90,8 +137,9 @@ type Column<T> = {
     render?: (value: any, row: T) => React.ReactNode;
 };
 type RGGridHandle = {
-    getAuditLogs: () => AuditLog[];
-    clearAuditLogs: () => void;
+    getAuditLogs?: () => AuditLog[];
+    clearAuditLogs?: () => void;
+    getPlugin?: (name: string) => Record<string, any> | undefined;
 };
 type AdvancedTableProps<T> = {
     data: T[];
@@ -104,6 +152,7 @@ type AdvancedTableProps<T> = {
     rules?: Rule<T>[];
     workflow?: WorkflowConfig<T>;
     onStateChange?: (row: T, newState: string) => void;
+    plugins?: GridPlugin<T>[];
     defaultPageSize?: number;
     sortable?: boolean;
     resizable?: boolean;
@@ -144,4 +193,31 @@ type DarkLightModeSwitchProps = {
  */
 declare function DarkLightModeSwitch({ storageKey, onChange, }?: DarkLightModeSwitchProps): react_jsx_runtime.JSX.Element;
 
-export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRuleMeta, type Column, DarkLightModeSwitch, type DarkLightModeSwitchProps, type GridRulesState, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type WorkflowApi, type WorkflowConfig, useAuditTrail, useGridRules, useWorkflow };
+type RulesPluginOptions<T> = {
+    data: T[];
+    rules?: Rule<T>[];
+    getRowId: (row: T, index: number) => string;
+    getValue: (row: T, columnKey: string) => any;
+    theme: "light" | "dark";
+    scrollContainer?: HTMLElement | null;
+};
+declare const useRulesPlugin: <T>({ data, rules, getRowId, getValue, theme, scrollContainer, }: RulesPluginOptions<T>) => GridPlugin<T>;
+
+type AuditPluginOptions = {
+    audit?: AuditConfig;
+    onAuditLog?: (log: AuditLog) => void;
+    onAuditLogsChange?: (logs: AuditLog[]) => void;
+    showRecentEdits?: boolean;
+};
+declare const useAuditPlugin: <T>({ audit, onAuditLog, onAuditLogsChange, showRecentEdits, }: AuditPluginOptions) => GridPlugin<T>;
+
+type WorkflowPluginOptions<T> = {
+    workflow?: WorkflowConfig<T>;
+    onStateChange?: (row: T, newState: string) => void;
+    getValue: (row: T, columnKey: string) => any;
+    theme: "light" | "dark";
+    scrollContainer?: HTMLElement | null;
+};
+declare const useWorkflowPlugin: <T>({ workflow, onStateChange, getValue, theme, scrollContainer, }: WorkflowPluginOptions<T>) => GridPlugin<T>;
+
+export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, type GridPlugin, type GridPluginHooks, type GridRulesState, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type WorkflowApi, type WorkflowConfig, useAuditPlugin, useAuditTrail, useGridRules, useRulesPlugin, useWorkflow, useWorkflowPlugin };

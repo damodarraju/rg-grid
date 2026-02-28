@@ -27,16 +27,13 @@ import { Input } from "./input";
 import { createPortal } from "react-dom";
 import RowsPerPageDropdown from "./rowsPerPage";
 import { DarkLightModeSwitch } from "./darkLightModeSwitch";
-import { useGridRules, type Rule, type RuleAction } from "../hooks/useGridRules";
-import {
-  useAuditTrail,
-  type AuditLog,
-  type AuditConfig,
-} from "../hooks/useAuditTrail";
-import {
-  useWorkflow,
-  type WorkflowConfig,
-} from "../hooks/useWorkflow";
+import type { Rule } from "../hooks/useGridRules";
+import type { AuditLog, AuditConfig } from "../hooks/useAuditTrail";
+import type { WorkflowConfig } from "../hooks/useWorkflow";
+import type { GridPlugin, CellRenderContext } from "../plugins/types";
+import { useRulesPlugin } from "../plugins/rulesPlugin";
+import { useAuditPlugin } from "../plugins/auditPlugin";
+import { useWorkflowPlugin } from "../plugins/workflowPlugin";
 
 export type Column<T> = {
   key: keyof T | string;
@@ -53,8 +50,9 @@ export type Column<T> = {
 };
 
 export type RGGridHandle = {
-  getAuditLogs: () => AuditLog[];
-  clearAuditLogs: () => void;
+  getAuditLogs?: () => AuditLog[];
+  clearAuditLogs?: () => void;
+  getPlugin?: (name: string) => Record<string, any> | undefined;
 };
 
 export type AdvancedTableProps<T> = {
@@ -68,6 +66,7 @@ export type AdvancedTableProps<T> = {
   rules?: Rule<T>[];
   workflow?: WorkflowConfig<T>;
   onStateChange?: (row: T, newState: string) => void;
+  plugins?: GridPlugin<T>[];
   defaultPageSize?: number;
   sortable?: boolean;
   resizable?: boolean;
@@ -234,6 +233,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
     rules,
     workflow,
     onStateChange,
+    plugins,
     defaultPageSize = 10,
     sortable = true,
     resizable = true,
@@ -299,6 +299,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
   const safeColumns = Array.isArray(columns) ? columns : [];
   const safeData = Array.isArray(data) ? data : [];
   const [tableData, setTableData] = useState<T[]>(safeData);
+  const tableDataRef = useRef<T[]>(safeData);
   const resolvedMaxBodyHeight =
     typeof maxBodyHeight === "number"
       ? `${maxBodyHeight}px`
@@ -323,6 +324,9 @@ function AdvancedTableInner<T extends Record<string, any>>(
   const [searchTerm, setSearchTerm] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
+  const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(
+    null,
+  );
   const isInitialMount = useRef(true);
   const isUserAction = useRef(false); // Track user-initiated changes
   const draggedColumn = useRef<string | null>(null);
@@ -343,16 +347,6 @@ function AdvancedTableInner<T extends Record<string, any>>(
   } | null>(null);
   const [editingValue, setEditingValue] = useState("");
   const editInputRef = useRef<HTMLInputElement>(null);
-  const [workflowPopover, setWorkflowPopover] = useState<{
-    rowId: string;
-    column: string;
-    row: T;
-    currentState: string;
-    options: string[];
-    top: number;
-    left: number;
-  } | null>(null);
-  const workflowPopoverRef = useRef<HTMLDivElement>(null);
 
   const [activeFilters, setActiveFilters] = useState<Record<string, string[]>>(
     {},
@@ -366,82 +360,20 @@ function AdvancedTableInner<T extends Record<string, any>>(
     top: 0,
     left: 0,
   });
-  const [ruleTooltip, setRuleTooltip] = useState<{
-    message: string;
-    action: RuleAction;
-    top: number;
-    left: number;
-  } | null>(null);
 
   const storedRowsPerPageRef = useRef<number | "all">(defaultPageSize);
-
-  const auditEnabled = audit?.enabled ?? false;
-  const auditConfig = useMemo(
-    () => ({
-      enabled: auditEnabled,
-      getUser: audit?.getUser,
-      onAuditLog,
-      onAuditLogsChange,
-    }),
-    [auditEnabled, audit?.getUser, onAuditLog, onAuditLogsChange],
-  );
-  const {
-    recordChange,
-    getAuditLogs,
-    clearAuditLogs,
-    isCellEdited,
-    auditLogs,
-  } = useAuditTrail(auditConfig);
-
-  const workflowApi = useWorkflow<T>(workflow, { getValue });
-  const workflowColumnKey = workflow ? String(workflow.column) : null;
-
-  const recentAuditLogs = useMemo(() => {
-    if (!showRecentEdits) return [];
-    return auditLogs.slice(-5).reverse();
-  }, [auditLogs, showRecentEdits]);
-
-  useImperativeHandle(
-    ref,
-    () => ({
-      getAuditLogs,
-      clearAuditLogs,
-    }),
-    [getAuditLogs, clearAuditLogs],
-  );
-
-  const showRuleTooltip = useCallback(
-    (
-      event: React.MouseEvent<HTMLElement>,
-      message: string,
-      action: RuleAction,
-    ) => {
-      const rect = event.currentTarget.getBoundingClientRect();
-      const viewportWidth =
-        typeof window !== "undefined" ? window.innerWidth : rect.right + 16;
-      const tooltipWidth = 280;
-      const gutter = 12;
-      const rawLeft = rect.left + window.scrollX;
-      const maxLeft = window.scrollX + viewportWidth - tooltipWidth - gutter;
-      const clampedLeft = Math.max(gutter, Math.min(rawLeft, maxLeft));
-      const top = rect.bottom + window.scrollY + 8;
-      setRuleTooltip({
-        message,
-        action,
-        top,
-        left: clampedLeft,
-      });
-    },
-    [],
-  );
-
-  const hideRuleTooltip = useCallback(() => {
-    setRuleTooltip(null);
-  }, []);
 
   useEffect(() => {
     setTableData(safeData);
   }, [safeData]);
+
+  useEffect(() => {
+    setScrollContainer(tableRef.current);
+  }, []);
+
+  useEffect(() => {
+    tableDataRef.current = tableData;
+  }, [tableData]);
 
   useEffect(() => {
     if (!editingCell) return;
@@ -452,26 +384,6 @@ function AdvancedTableInner<T extends Record<string, any>>(
     requestAnimationFrame(focusInput);
   }, [editingCell]);
 
-  useEffect(() => {
-    const handleScroll = () => {
-      setRuleTooltip(null);
-      setWorkflowPopover(null);
-    };
-    const node = tableRef.current;
-    if (node) {
-      node.addEventListener("scroll", handleScroll, { passive: true });
-    }
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    window.addEventListener("resize", handleScroll);
-    return () => {
-      if (node) {
-        node.removeEventListener("scroll", handleScroll);
-      }
-      window.removeEventListener("scroll", handleScroll);
-      window.removeEventListener("resize", handleScroll);
-    };
-  }, []);
-
   const rowObjectIndexMap = useMemo(() => {
     const map = new WeakMap<object, number>();
     tableData.forEach((row, idx) => {
@@ -481,8 +393,6 @@ function AdvancedTableInner<T extends Record<string, any>>(
     });
     return map;
   }, [tableData]);
-
-
 
   const captureRowPositions = () => {
     const positions = new Map<string, number>();
@@ -785,11 +695,174 @@ function AdvancedTableInner<T extends Record<string, any>>(
     [resolveRowId, rowObjectIndexMap, startIndex],
   );
 
-  const { getCellMeta } = useGridRules<T>(paginatedData, rules, {
+  const rulesPlugin = useRulesPlugin<T>({
+    data: paginatedData,
+    rules,
     getRowId: resolveRuleRowId,
     getValue,
+    theme,
+    scrollContainer,
+  });
+  const auditPlugin = useAuditPlugin<T>({
+    audit,
+    onAuditLog,
+    onAuditLogsChange,
+    showRecentEdits,
+  });
+  const workflowPlugin = useWorkflowPlugin<T>({
+    workflow,
+    onStateChange,
+    getValue,
+    theme,
+    scrollContainer,
   });
 
+  const builtInPlugins = useMemo(
+    () => [rulesPlugin, auditPlugin, workflowPlugin],
+    [rulesPlugin, auditPlugin, workflowPlugin],
+  );
+  const extraPlugins = useMemo(
+    () => (Array.isArray(plugins) ? plugins : []),
+    [plugins],
+  );
+  const allPlugins = useMemo(
+    () => [...builtInPlugins, ...extraPlugins].filter(Boolean),
+    [builtInPlugins, extraPlugins],
+  );
+  const pluginHooks = useMemo(
+    () =>
+      allPlugins.map((plugin) => plugin.hooks).filter(Boolean) as Array<
+        NonNullable<GridPlugin<T>["hooks"]>
+      >,
+    [allPlugins],
+  );
+  const pluginApiMap = useMemo(() => {
+    const map: Record<string, Record<string, any>> = {};
+    allPlugins.forEach((plugin) => {
+      if (plugin.api) {
+        map[plugin.name] = plugin.api;
+      }
+    });
+    return map;
+  }, [allPlugins]);
+  const pluginOverlays = useMemo(
+    () => allPlugins.map((plugin) => plugin.hooks?.renderOverlay?.()),
+    [allPlugins],
+  );
+  const pluginBelow = useMemo(
+    () => allPlugins.map((plugin) => plugin.hooks?.renderBelow?.()),
+    [allPlugins],
+  );
+
+  const updateCell = useCallback(
+    (rowId: string, columnKey: string, nextValue: any, source?: string) => {
+      const current = tableDataRef.current;
+      const rowIndex = current.findIndex(
+        (row, idx) => resolveRowId(row, idx) === rowId,
+      );
+      if (rowIndex === -1) return null;
+
+      const previousRow = current[rowIndex];
+      const oldValue = getValue(previousRow, columnKey);
+      if (Object.is(oldValue, nextValue)) return null;
+
+      const nextRow = setValue(previousRow, columnKey, nextValue);
+
+      setTableData((prev) =>
+        prev.map((row, idx) => (idx === rowIndex ? nextRow : row)),
+      );
+
+      pluginHooks.forEach((hooks) => {
+        hooks.onDataChange?.({
+          rowId,
+          columnKey,
+          oldValue,
+          newValue: nextValue,
+          row: nextRow,
+          previousRow,
+          source,
+        });
+      });
+
+      return { previousRow, nextRow };
+    },
+    [getValue, resolveRowId, pluginHooks],
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getAuditLogs: pluginApiMap.audit?.getAuditLogs,
+      clearAuditLogs: pluginApiMap.audit?.clearAuditLogs,
+      getPlugin: (name: string) => pluginApiMap[name],
+    }),
+    [pluginApiMap],
+  );
+
+  const mergeHandlers = useCallback(
+    <E,>(...handlers: Array<((event: E) => void) | undefined>) => {
+      const filtered = handlers.filter(Boolean) as Array<(event: E) => void>;
+      if (filtered.length === 0) return undefined;
+      return (event: E) => {
+        filtered.forEach((handler) => handler(event));
+      };
+    },
+    [],
+  );
+
+  const applyCellPlugins = useCallback(
+    (ctx: CellRenderContext<T>) => {
+      const classNames: string[] = [];
+      const dataAttrs: Record<string, string | undefined> = {};
+      const mouseEnterHandlers: Array<
+        React.MouseEventHandler<HTMLTableCellElement>
+      > = [];
+      const mouseLeaveHandlers: Array<
+        React.MouseEventHandler<HTMLTableCellElement>
+      > = [];
+      const clickHandlers: Array<
+        React.MouseEventHandler<HTMLTableCellElement>
+      > = [];
+      const doubleClickHandlers: Array<
+        React.MouseEventHandler<HTMLTableCellElement>
+      > = [];
+      let blockEdit = false;
+      let renderFn: (inner: () => React.ReactNode) => React.ReactNode = (
+        inner,
+      ) => inner();
+
+      pluginHooks.forEach((hooks) => {
+        const result = hooks.onCellRender?.(ctx);
+        if (!result) return;
+        if (result.className) classNames.push(result.className);
+        if (result.dataAttrs) {
+          Object.assign(dataAttrs, result.dataAttrs);
+        }
+        if (result.onMouseEnter) mouseEnterHandlers.push(result.onMouseEnter);
+        if (result.onMouseLeave) mouseLeaveHandlers.push(result.onMouseLeave);
+        if (result.onClick) clickHandlers.push(result.onClick);
+        if (result.onDoubleClick)
+          doubleClickHandlers.push(result.onDoubleClick);
+        if (result.blockEdit) blockEdit = true;
+        if (result.render) {
+          const previous = renderFn;
+          renderFn = (inner) => result.render?.(() => previous(inner));
+        }
+      });
+
+      return {
+        className: classNames.join(" "),
+        dataAttrs,
+        onMouseEnter: mergeHandlers(...mouseEnterHandlers),
+        onMouseLeave: mergeHandlers(...mouseLeaveHandlers),
+        onClick: mergeHandlers(...clickHandlers),
+        onDoubleClick: mergeHandlers(...doubleClickHandlers),
+        blockEdit,
+        render: renderFn,
+      };
+    },
+    [pluginHooks, mergeHandlers],
+  );
 
   // Resize column
   const handleResize = (
@@ -1051,11 +1124,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
     cleanupRowDrag();
   };
 
-  const beginCellEdit = (
-    rowId: string,
-    columnKey: string,
-    value: any,
-  ) => {
+  const beginCellEdit = (rowId: string, columnKey: string, value: any) => {
     setEditingCell({ rowId, column: columnKey });
     setEditingValue(value === null || value === undefined ? "" : String(value));
   };
@@ -1082,104 +1151,10 @@ function AdvancedTableInner<T extends Record<string, any>>(
       return;
     }
 
-    setTableData((prev) =>
-      prev.map((row, idx) => {
-        const currentRowId = resolveRowId(row, idx);
-        if (currentRowId !== rowId) return row;
-        return setValue(row, columnKey, newValue);
-      }),
-    );
-
-    recordChange({
-      rowId,
-      column: columnKey,
-      oldValue,
-      newValue,
-    });
+    updateCell(rowId, columnKey, newValue, "edit");
 
     setEditingCell(null);
   };
-  
-  const closeWorkflowPopover = useCallback(() => {
-    setWorkflowPopover(null);
-  }, []);
-
-  const openWorkflowPopover = useCallback(
-    (
-      event: React.MouseEvent<HTMLElement>,
-      rowId: string,
-      row: T,
-      columnKey: string,
-    ) => {
-      if (!workflowApi || !workflow) return;
-      const currentState = workflowApi.getState(row);
-      const options = workflowApi.getAllowedTransitions(currentState);
-      if (!workflowApi.allowTransitions || options.length === 0) return;
-
-      if (
-        workflowPopover &&
-        workflowPopover.rowId === rowId &&
-        workflowPopover.column === columnKey
-      ) {
-        setWorkflowPopover(null);
-        return;
-      }
-
-      const rect = event.currentTarget.getBoundingClientRect();
-      const viewportWidth =
-        typeof window !== "undefined" ? window.innerWidth : rect.right + 16;
-      const popoverWidth = 220;
-      const gutter = 12;
-      const rawLeft = rect.left + window.scrollX;
-      const maxLeft = window.scrollX + viewportWidth - popoverWidth - gutter;
-      const clampedLeft = Math.max(gutter, Math.min(rawLeft, maxLeft));
-
-      setWorkflowPopover({
-        rowId,
-        column: columnKey,
-        row,
-        currentState,
-        options,
-        top: rect.bottom + window.scrollY + 8,
-        left: clampedLeft,
-      });
-    },
-    [workflowApi, workflow, workflowPopover],
-  );
-
-  const handleWorkflowChange = useCallback(
-    (rowId: string, row: T, columnKey: string, nextState: string) => {
-      if (!workflowApi || !workflow) return;
-
-      const currentState = workflowApi.getState(row);
-      if (!nextState || currentState === nextState) return;
-      if (workflow.states.length > 0 && !workflow.states.includes(nextState)) {
-        return;
-      }
-      if (!workflowApi.canTransition(currentState, nextState)) return;
-
-      const nextRow = setValue(row, columnKey, nextState);
-
-      setTableData((prev) =>
-        prev.map((item, idx) => {
-          const currentRowId = resolveRowId(item, idx);
-          if (currentRowId !== rowId) return item;
-          return nextRow;
-        }),
-      );
-
-      recordChange({
-        rowId,
-        column: columnKey,
-        oldValue: currentState,
-        newValue: nextState,
-      });
-
-      onStateChange?.(nextRow, nextState);
-      setWorkflowPopover(null);
-    },
-    [workflowApi, workflow, recordChange, onStateChange, resolveRowId],
-  );
 
   const handleFilterIconClick = (
     e: React.MouseEvent<SVGSVGElement, MouseEvent>,
@@ -1227,12 +1202,6 @@ function AdvancedTableInner<T extends Record<string, any>>(
         !popoverRef.current.contains(event.target as Node)
       ) {
         setOpenFilterCol(null);
-      }
-      if (
-        workflowPopoverRef.current &&
-        !workflowPopoverRef.current.contains(event.target as Node)
-      ) {
-        setWorkflowPopover(null);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -1675,65 +1644,51 @@ function AdvancedTableInner<T extends Record<string, any>>(
                               value = "-";
                             }
 
-                            const isWorkflowColumn =
-                              workflowColumnKey === columnKey &&
-                              Boolean(workflowApi);
-
-                            const isEditable =
-                              (col.editable ?? editable) === true &&
-                              !isWorkflowColumn;
+                            const baseIsEditable =
+                              (col.editable ?? editable) === true;
                             const isEditing =
                               editingCell?.rowId === rowId &&
                               editingCell?.column === columnKey;
-
-                            const ruleMeta = getCellMeta(rowId, columnKey);
-                            const ruleAction = ruleMeta?.action;
-                            const ruleMessage = ruleMeta?.messages
-                              ?.filter(Boolean)
-                              .join(" • ");
-                            const ruleClass = ruleAction
-                              ? ` rg-rule-cell rg-rule-${ruleAction}`
-                              : "";
-
+                            const pluginResult = applyCellPlugins({
+                              row,
+                              rowId,
+                              column: col,
+                              columnKey,
+                              value,
+                              rawValue,
+                              isEditable: baseIsEditable,
+                              isEditing,
+                              theme,
+                              updateCell,
+                              getValue,
+                            });
+                            const isEditable =
+                              baseIsEditable && !pluginResult.blockEdit;
                             const editableClass =
                               isEditable && !isEditing
                                 ? " rg-cell-editable"
                                 : "";
-
-                            const editedClass =
-                              auditEnabled && isCellEdited(rowId, columnKey)
-                                ? " rg-cell-edited"
-                                : "";
+                            const pluginClass = pluginResult.className
+                              ? ` ${pluginResult.className}`
+                              : "";
 
                             return (
                               <td
                                 key={columnKey}
-                                className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm whitespace-normal sm:whitespace-nowrap break-words overflow-hidden text-ellipsis${ruleClass}${editedClass}${editableClass}${
+                                className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm whitespace-normal sm:whitespace-nowrap break-words overflow-hidden text-ellipsis${editableClass}${pluginClass}${
                                   col.align === "center"
                                     ? " text-center"
                                     : col.align === "right"
                                       ? " text-right"
                                       : " text-left"
                                 }`}
-                                data-rule={ruleAction}
-                                data-rule-count={
-                                  ruleMeta?.matches?.length
-                                    ? ruleMeta.matches.length
-                                    : undefined
-                                }
-                                data-rule-message={ruleMessage || undefined}
-                                data-edited={
-                                  auditEnabled && isCellEdited(rowId, columnKey)
-                                    ? "true"
-                                    : undefined
-                                }
-                                onMouseEnter={(e) => {
-                                  if (ruleMessage && ruleAction) {
-                                    showRuleTooltip(e, ruleMessage, ruleAction);
-                                  }
-                                }}
-                                onMouseLeave={hideRuleTooltip}
+                                {...pluginResult.dataAttrs}
+                                onMouseEnter={pluginResult.onMouseEnter}
+                                onMouseLeave={pluginResult.onMouseLeave}
+                                onClick={pluginResult.onClick}
                                 onDoubleClick={(e) => {
+                                  pluginResult.onDoubleClick?.(e);
+                                  if (e.defaultPrevented) return;
                                   if (!isEditable) return;
                                   e.stopPropagation();
                                   beginCellEdit(rowId, columnKey, rawValue);
@@ -1765,72 +1720,11 @@ function AdvancedTableInner<T extends Record<string, any>>(
                                 ) : (
                                   (() => {
                                     try {
-                                      if (isWorkflowColumn && workflowApi) {
-                                        const currentState =
-                                          workflowApi.getState(row);
-                                        const allowedTransitions =
-                                          workflowApi.getAllowedTransitions(
-                                            currentState,
-                                          );
-                                        const canEditState =
-                                          workflowApi.allowTransitions &&
-                                          currentState &&
-                                          allowedTransitions.length > 0;
-                                        const tone = resolveWorkflowTone(
-                                          currentState,
-                                        );
-                                        const pillLabel =
-                                          formatWorkflowState(currentState);
-                                        if (!canEditState) {
-                                          return (
-                                            <span
-                                              className="rg-status"
-                                              data-status={tone}
-                                            >
-                                              {pillLabel}
-                                            </span>
-                                          );
-                                        }
-
-                                        return (
-                                          <button
-                                            type="button"
-                                            className="rg-status rg-workflow-pill"
-                                            data-status={tone}
-                                            onClick={(event) => {
-                                              event.stopPropagation();
-                                              openWorkflowPopover(
-                                                event,
-                                                rowId,
-                                                row,
-                                                columnKey,
-                                              );
-                                            }}
-                                            onDoubleClick={(event) => {
-                                              event.stopPropagation();
-                                              openWorkflowPopover(
-                                                event,
-                                                rowId,
-                                                row,
-                                                columnKey,
-                                              );
-                                            }}
-                                            onMouseDown={(event) =>
-                                              event.stopPropagation()
-                                            }
-                                            aria-label="Edit workflow state"
-                                          >
-                                            <span>{pillLabel}</span>
-                                            <ChevronDown
-                                              size={12}
-                                              className="rg-workflow-caret"
-                                            />
-                                          </button>
-                                        );
-                                      }
-                                      return col.render
-                                        ? col.render(value, row)
-                                        : value;
+                                      const baseRender = () =>
+                                        col.render
+                                          ? col.render(value, row)
+                                          : value;
+                                      return pluginResult.render(baseRender);
                                     } catch (e) {
                                       console.error("Render error:", e);
                                       return value || "-";
@@ -1919,7 +1813,8 @@ function AdvancedTableInner<T extends Record<string, any>>(
                     text=""
                   />
                   <span className="text-[11px] sm:text-xs text-dark-200 font-medium px-2 tabular-nums">
-                    {currentPage} / {Math.ceil(searchedData.length / rowsPerPage) || 1}
+                    {currentPage} /{" "}
+                    {Math.ceil(searchedData.length / rowsPerPage) || 1}
                   </span>
                   <PrimaryButton
                     disabled={currentPage * rowsPerPage >= searchedData.length}
@@ -1944,34 +1839,10 @@ function AdvancedTableInner<T extends Record<string, any>>(
             </div>
           )}
         </div>
-
-        {auditEnabled && showRecentEdits && (
-          <div className="mt-4 rounded-xl border border-grey-100 bg-white-200 p-4">
-            <div className="text-xs font-semibold text-grey-300 uppercase tracking-wider">
-              Recent edits
-            </div>
-            {recentAuditLogs.length === 0 ? (
-              <p className="text-xs text-grey-300 mt-2">
-                No edits yet. Double-click an editable cell to record a change.
-              </p>
-            ) : (
-              <div className="mt-2 space-y-2">
-                {recentAuditLogs.map((log, index) => (
-                  <div
-                    key={`${log.rowId}-${log.column}-${log.timestamp}-${index}`}
-                    className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs text-grey-300"
-                  >
-                    <span className="text-dark-200">
-                      {log.user ?? "unknown"} edited {log.column} on #{log.rowId}
-                    </span>
-                    <span className="text-grey-200">
-                      {String(log.oldValue)} → {String(log.newValue)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+        {pluginBelow.map((node, index) =>
+          node ? (
+            <React.Fragment key={`rg-below-${index}`}>{node}</React.Fragment>
+          ) : null,
         )}
         {/* Filter Popover — rendered via portal; wrapped in .rg-grid to keep scoped styles */}
         {openFilterCol &&
@@ -2033,84 +1904,19 @@ function AdvancedTableInner<T extends Record<string, any>>(
             </div>,
             document.body,
           )}
-        {workflowPopover &&
-          createPortal(
-            <div className={`rg-grid rg-theme-${theme}`}>
-              <div
-                ref={workflowPopoverRef}
-                className="rg-workflow-popover"
-                style={{
-                  top: `${workflowPopover.top}px`,
-                  left: `${workflowPopover.left}px`,
-                }}
-                onMouseDown={(event) => event.stopPropagation()}
-              >
-                <div className="rg-workflow-popover-header">Workflow</div>
-                <div className="rg-workflow-popover-current">
-                  <span
-                    className="rg-status"
-                    data-status={resolveWorkflowTone(
-                      workflowPopover.currentState,
-                    )}
-                  >
-                    {formatWorkflowState(workflowPopover.currentState)}
-                  </span>
-                </div>
-                <div className="rg-workflow-popover-label">Move to</div>
-                <div className="space-y-1">
-                  {workflowPopover.options.map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      className="rg-workflow-option"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handleWorkflowChange(
-                          workflowPopover.rowId,
-                          workflowPopover.row,
-                          workflowPopover.column,
-                          option,
-                        );
-                      }}
-                    >
-                      <span>{formatWorkflowState(option)}</span>
-                      <span
-                        className="rg-workflow-dot"
-                        data-status={resolveWorkflowTone(option)}
-                      />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>,
-            document.body,
-          )}
-        {ruleTooltip &&
-          createPortal(
-            <div className={`rg-grid rg-theme-${theme}`}>
-              <div
-                className={`rg-rule-tooltip rg-rule-tooltip-${ruleTooltip.action}`}
-                style={{
-                  top: `${ruleTooltip.top}px`,
-                  left: `${ruleTooltip.left}px`,
-                }}
-                role="tooltip"
-                aria-live="polite"
-              >
-                {ruleTooltip.message}
-              </div>
-            </div>,
-            document.body,
-          )}
+        {pluginOverlays.map((node, index) =>
+          node ? (
+            <React.Fragment key={`rg-overlay-${index}`}>{node}</React.Fragment>
+          ) : null,
+        )}
       </div>
     </div>
   );
 }
 
-const AdvancedTable = React.forwardRef(AdvancedTableInner) as <T extends Record<
-  string,
-  any
->>(
+const AdvancedTable = React.forwardRef(AdvancedTableInner) as <
+  T extends Record<string, any>,
+>(
   props: AdvancedTableProps<T> & { ref?: React.Ref<RGGridHandle> },
 ) => JSX.Element;
 

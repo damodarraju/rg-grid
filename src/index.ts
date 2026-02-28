@@ -21,11 +21,27 @@ export type {
 
 // ─── Audit trail ─────────────────────────────────────────────────────────────
 export { useAuditTrail } from "./hooks/useAuditTrail";
-export type { AuditLog, AuditConfig, AuditTrailApi } from "./hooks/useAuditTrail";
+export type {
+  AuditLog,
+  AuditConfig,
+  AuditTrailApi,
+} from "./hooks/useAuditTrail";
 
 // ─── Workflow states ─────────────────────────────────────────────────────────
 export { useWorkflow } from "./hooks/useWorkflow";
 export type { WorkflowConfig, WorkflowApi } from "./hooks/useWorkflow";
+
+// ─── Plugin system ───────────────────────────────────────────────────────────
+export type {
+  GridPlugin,
+  GridPluginHooks,
+  CellRenderContext,
+  CellRenderResult,
+  DataChangeContext,
+} from "./plugins/types";
+export { useRulesPlugin } from "./plugins/rulesPlugin";
+export { useAuditPlugin } from "./plugins/auditPlugin";
+export { useWorkflowPlugin } from "./plugins/workflowPlugin";
 
 // ─── Legacy aliases (backward compatible) ────────────────────────────────────
 export { default as AdvancedTable } from "./components/advancedTable";

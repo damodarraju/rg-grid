@@ -16,6 +16,7 @@
 - **Sticky Header & Footer** — Header and pagination stay pinned while the body scrolls
 - **Audit Trail** — Track editable cell changes with timestamps and user context
 - **Workflow States** — Define allowed status transitions and optionally change state inline
+- **Plugin System** — Extend the grid with composable feature plugins (rules, audit, workflow)
 - **Fully Typed** — TypeScript generics throughout; ships with `.d.ts` declarations
 - **Token-based Design System** — 60+ semantic CSS variables; fully customizable without touching component code
 - **Light & Dark Themes** — Opt-in via `.rg-theme-light` / `.rg-theme-dark` — zero media-query coupling
@@ -194,6 +195,50 @@ const { getCellMeta } = useGridRules(data, rules, {
 const meta = getCellMeta("row-1", "email");
 ```
 
+## Plugin System
+
+RGGrid composes advanced features as plugins. You can attach your own plugins via `plugins`, while built-in capabilities (rules, audit, workflow) are implemented the same way.
+
+```ts
+type GridPlugin<T> = {
+  name: string;
+  hooks?: {
+    onCellRender?: (ctx) => CellRenderResult | void;
+    onDataChange?: (ctx) => void;
+  };
+};
+```
+
+### Example plugin: highlight negative MRR
+
+```tsx
+import type { GridPlugin } from "@rg-grid/rg-grid";
+
+const negativeMrrPlugin: GridPlugin<Account> = {
+  name: "negative-mrr",
+  hooks: {
+    onCellRender: (ctx) => {
+      if (ctx.columnKey !== "mrr") return;
+      if (Number(ctx.value) < 0) {
+        return { className: "rg-rule-cell rg-rule-error" };
+      }
+    },
+  },
+};
+
+<RGGrid data={data} columns={columns} plugins={[negativeMrrPlugin]} />;
+```
+
+Built-in plugin helpers are exported if you want explicit plugin control:
+
+```tsx
+import {
+  useRulesPlugin,
+  useAuditPlugin,
+  useWorkflowPlugin,
+} from "@rg-grid/rg-grid";
+```
+
 ## Audit Trail
 
 Track editable cell changes with an audit log. Enable auditing with `audit.enabled` and optionally provide `getUser`. You can access logs via `getAuditLogs()` or stream them using `onAuditLog`.
@@ -215,6 +260,10 @@ const gridRef = useRef<RGGridHandle>(null);
 
 const logs = gridRef.current?.getAuditLogs() ?? [];
 gridRef.current?.clearAuditLogs();
+
+// Or via the plugin API:
+const auditApi = gridRef.current?.getPlugin?.("audit");
+const pluginLogs = auditApi?.getAuditLogs?.() ?? [];
 ```
 
 To make cells editable, set `editable: true` on a column.
@@ -239,11 +288,13 @@ const workflow = {
   data={data}
   columns={columns}
   workflow={workflow}
-  onStateChange={(row, newState) => console.log("State changed:", row, newState)}
+  onStateChange={(row, newState) =>
+    console.log("State changed:", row, newState)
+  }
 />;
 ```
 
-> Optional: set `workflow.allowTransitions = false` to render the workflow state without the dropdown.
+> Optional: set `workflow.allowTransitions = false` to render the workflow state without the popover.
 
 ## Scrollable Body
 
@@ -463,27 +514,28 @@ export default function Header() {
 
 ## Props API (`RGGridProps`)
 
-| Prop                     | Type                           | Default                 | Description                                                                                         |
-| ------------------------ | ------------------------------ | ----------------------- | --------------------------------------------------------------------------------------------------- |
-| `data`                   | `T[]`                          | `[]`                    | Array of row data objects                                                                           |
-| `columns`                | `Column<T>[]`                  | `[]`                    | Column definitions (see below)                                                                      |
-| `audit`                  | `{ enabled: boolean; getUser?: () => string }` | — | Enable audit trail logging and provide user context                              |
-| `onAuditLog`             | `(log: AuditLog) => void`      | —                       | Called whenever an audit log is recorded                                                            |
-| `onAuditLogsChange`      | `(logs: AuditLog[]) => void`   | —                       | Called whenever the audit log list changes                                                          |
-| `editable`               | `boolean`                      | `false`                 | Enable inline editing for columns without `editable` set                                             |
-| `showRecentEdits`        | `boolean`                      | `false`                 | Show a small recent-edits panel below the grid when audit is enabled                                 |
-| `defaultPageSize`        | `number`                       | `10`                    | Initial rows per page                                                                               |
-| `sortable`               | `boolean`                      | `true`                  | Enable/disable column sorting                                                                       |
-| `resizable`              | `boolean`                      | `true`                  | Enable/disable column resizing                                                                      |
-| `pagination`             | `boolean`                      | `true`                  | Show pagination controls                                                                            |
-| `loading`                | `boolean`                      | `false`                 | Show skeleton rows                                                                                  |
-| `searchRightSideElement` | `ReactElement`                 | —                       | Element rendered to the right of the search box                                                     |
-| `handleRowClicked`       | `(row, index, router) => void` | —                       | Row click callback                                                                                  |
-| `storageKey`             | `string`                       | `'table_rows_per_page'` | localStorage key for persisted page size                                                            |
-| `showThemeSwitch`        | `boolean`                      | `true`                  | `false` hides the toggle **and** stops reading `localStorage` — the wrapper class governs the theme |
-| `rules`                  | `Rule<T>[]`                    | —                       | Conditional cell rules with visual indicators and tooltips                                          |
-| `workflow`               | `{ column: string; states: string[]; transitions: Record<string, string[]>; allowTransitions?: boolean }` | — | Workflow state config for a status column                                                           |
-| `onStateChange`          | `(row: T, newState: string) => void` | —                | Called after a workflow state transition is applied                                                 |
+| Prop                     | Type                                                                                                      | Default                 | Description                                                                                         |
+| ------------------------ | --------------------------------------------------------------------------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- |
+| `data`                   | `T[]`                                                                                                     | `[]`                    | Array of row data objects                                                                           |
+| `columns`                | `Column<T>[]`                                                                                             | `[]`                    | Column definitions (see below)                                                                      |
+| `audit`                  | `{ enabled: boolean; getUser?: () => string }`                                                            | —                       | Enable audit trail logging and provide user context                                                 |
+| `onAuditLog`             | `(log: AuditLog) => void`                                                                                 | —                       | Called whenever an audit log is recorded                                                            |
+| `onAuditLogsChange`      | `(logs: AuditLog[]) => void`                                                                              | —                       | Called whenever the audit log list changes                                                          |
+| `editable`               | `boolean`                                                                                                 | `false`                 | Enable inline editing for columns without `editable` set                                            |
+| `showRecentEdits`        | `boolean`                                                                                                 | `false`                 | Show a small recent-edits panel below the grid when audit is enabled                                |
+| `defaultPageSize`        | `number`                                                                                                  | `10`                    | Initial rows per page                                                                               |
+| `sortable`               | `boolean`                                                                                                 | `true`                  | Enable/disable column sorting                                                                       |
+| `resizable`              | `boolean`                                                                                                 | `true`                  | Enable/disable column resizing                                                                      |
+| `pagination`             | `boolean`                                                                                                 | `true`                  | Show pagination controls                                                                            |
+| `loading`                | `boolean`                                                                                                 | `false`                 | Show skeleton rows                                                                                  |
+| `searchRightSideElement` | `ReactElement`                                                                                            | —                       | Element rendered to the right of the search box                                                     |
+| `handleRowClicked`       | `(row, index, router) => void`                                                                            | —                       | Row click callback                                                                                  |
+| `storageKey`             | `string`                                                                                                  | `'table_rows_per_page'` | localStorage key for persisted page size                                                            |
+| `showThemeSwitch`        | `boolean`                                                                                                 | `true`                  | `false` hides the toggle **and** stops reading `localStorage` — the wrapper class governs the theme |
+| `rules`                  | `Rule<T>[]`                                                                                               | —                       | Conditional cell rules with visual indicators and tooltips                                          |
+| `workflow`               | `{ column: string; states: string[]; transitions: Record<string, string[]>; allowTransitions?: boolean }` | —                       | Workflow state config for a status column                                                           |
+| `onStateChange`          | `(row: T, newState: string) => void`                                                                      | —                       | Called after a workflow state transition is applied                                                 |
+| `plugins`                | `GridPlugin<T>[]`                                                                                         | —                       | Additional plugins to extend RGGrid                                                                 |
 
 ### Column definition
 
@@ -513,6 +565,9 @@ import { AdvancedTable } from "@rg-grid/rg-grid"; // ✅ legacy alias — kept f
 import { DarkLightModeSwitch } from "@rg-grid/rg-grid"; // ✅ standalone theme toggle
 import { useAuditTrail } from "@rg-grid/rg-grid"; // ✅ audit hook
 import { useWorkflow } from "@rg-grid/rg-grid"; // ✅ workflow hook
+import { useRulesPlugin } from "@rg-grid/rg-grid";
+import { useAuditPlugin } from "@rg-grid/rg-grid";
+import { useWorkflowPlugin } from "@rg-grid/rg-grid";
 ```
 
 ### Types
@@ -522,9 +577,26 @@ import type { RGGridProps } from "@rg-grid/rg-grid"; // ✅ preferred
 import type { AdvancedTableProps } from "@rg-grid/rg-grid"; // ✅ legacy alias
 import type { Column } from "@rg-grid/rg-grid";
 import type { DarkLightModeSwitchProps } from "@rg-grid/rg-grid";
-import type { Rule, RuleAction, RuleCondition, RuleContext } from "@rg-grid/rg-grid";
-import type { AuditLog, AuditConfig, AuditTrailApi, RGGridHandle } from "@rg-grid/rg-grid";
+import type {
+  Rule,
+  RuleAction,
+  RuleCondition,
+  RuleContext,
+} from "@rg-grid/rg-grid";
+import type {
+  AuditLog,
+  AuditConfig,
+  AuditTrailApi,
+  RGGridHandle,
+} from "@rg-grid/rg-grid";
 import type { WorkflowConfig, WorkflowApi } from "@rg-grid/rg-grid";
+import type {
+  GridPlugin,
+  GridPluginHooks,
+  CellRenderContext,
+  CellRenderResult,
+  DataChangeContext,
+} from "@rg-grid/rg-grid";
 ```
 
 ## Support
