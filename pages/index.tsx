@@ -1,218 +1,310 @@
 import AdvancedTable, { Column } from "@/components/advancedTable";
+import type { Rule } from "@/hooks/useGridRules";
 
-type User = {
+type Account = {
   id: number;
-  name: string;
-  email: string;
-  role: string;
-  status: string;
+  company: string;
+  domain: string;
+  owner: string;
+  plan: "Starter" | "Pro" | "Enterprise";
+  seats: number;
+  mrr: number;
+  renewal: string;
+  status: "Healthy" | "At Risk" | "Churned";
+  region: "NA" | "EMEA" | "APAC";
 };
 
-const SAMPLE_DATA: User[] = [
+const SAMPLE_DATA: Account[] = [
   {
-    id: 1,
-    name: "Alice Johnson",
-    email: "alice@example.com",
-    role: "Admin",
-    status: "Active",
+    id: 1001,
+    company: "Northwind Logistics",
+    domain: "northwind.io",
+    owner: "Ava Patel",
+    plan: "Enterprise",
+    seats: 240,
+    mrr: 12400,
+    renewal: "2026-04-12",
+    status: "Healthy",
+    region: "NA",
   },
   {
-    id: 2,
-    name: "Bob Smith",
-    email: "bob@example.com",
-    role: "Editor",
-    status: "Inactive",
+    id: 1002,
+    company: "Nimbus Health",
+    domain: "nimbushealth.com",
+    owner: "Noah Kim",
+    plan: "Pro",
+    seats: 85,
+    mrr: 5200,
+    renewal: "2026-03-12",
+    status: "At Risk",
+    region: "EMEA",
   },
   {
-    id: 3,
-    name: "Carol White",
-    email: "carol@example.com",
-    role: "Viewer",
-    status: "Active",
+    id: 1003,
+    company: "Orion Retail",
+    domain: "orion-retail",
+    owner: "Liam Chen",
+    plan: "Starter",
+    seats: 68,
+    mrr: 0,
+    renewal: "2026-03-02",
+    status: "Healthy",
+    region: "APAC",
   },
   {
-    id: 4,
-    name: "Dave Brown",
-    email: "dave@example.com",
-    role: "Editor",
-    status: "Active",
+    id: 1004,
+    company: "Meridian Finance",
+    domain: "meridianfinance.com",
+    owner: "Sophia Reyes",
+    plan: "Enterprise",
+    seats: 420,
+    mrr: 18900,
+    renewal: "2026-09-30",
+    status: "Healthy",
+    region: "NA",
   },
   {
-    id: 5,
-    name: "Eve Davis",
-    email: "eve@example.com",
-    role: "Admin",
-    status: "Inactive",
+    id: 1005,
+    company: "Pinecone Media",
+    domain: "pineconemedia.com",
+    owner: "Ethan Brooks",
+    plan: "Starter",
+    seats: 15,
+    mrr: 450,
+    renewal: "2026-02-18",
+    status: "At Risk",
+    region: "NA",
   },
   {
-    id: 6,
-    name: "Frank Miller",
-    email: "frank@example.com",
-    role: "Viewer",
-    status: "Active",
+    id: 1006,
+    company: "Skyline Energy",
+    domain: "skyline-energy.com",
+    owner: "Olivia Carter",
+    plan: "Pro",
+    seats: 120,
+    mrr: 6400,
+    renewal: "2026-05-18",
+    status: "Healthy",
+    region: "EMEA",
   },
   {
-    id: 7,
-    name: "Grace Lee",
-    email: "grace@example.com",
-    role: "Editor",
-    status: "Active",
+    id: 1007,
+    company: "Harbor Labs",
+    domain: "harborlabs.ai",
+    owner: "Emma Singh",
+    plan: "Starter",
+    seats: 52,
+    mrr: 900,
+    renewal: "2026-03-08",
+    status: "Healthy",
+    region: "NA",
   },
   {
-    id: 8,
-    name: "Hank Wilson",
-    email: "hank@example.com",
-    role: "Viewer",
-    status: "Inactive",
+    id: 1008,
+    company: "Aurora Foods",
+    domain: "aurorafoods.com",
+    owner: "William Park",
+    plan: "Pro",
+    seats: 35,
+    mrr: 2100,
+    renewal: "2026-02-10",
+    status: "At Risk",
+    region: "EMEA",
   },
   {
-    id: 9,
-    name: "Ivy Moore",
-    email: "ivy@example.com",
-    role: "Admin",
-    status: "Active",
+    id: 1009,
+    company: "Cedar Robotics",
+    domain: "cedar-robotics.com",
+    owner: "Mia Novak",
+    plan: "Enterprise",
+    seats: 180,
+    mrr: 980,
+    renewal: "2026-06-01",
+    status: "Healthy",
+    region: "APAC",
   },
   {
-    id: 10,
-    name: "Jack Taylor",
-    email: "jack@example.com",
-    role: "Editor",
-    status: "Active",
+    id: 1010,
+    company: "Glacier Travel",
+    domain: "glaciertravel.com",
+    owner: "Lucas Kim",
+    plan: "Pro",
+    seats: 60,
+    mrr: 3600,
+    renewal: "2026-03-25",
+    status: "At Risk",
+    region: "NA",
   },
   {
-    id: 11,
-    name: "Karen Anderson",
-    email: "karen@example.com",
-    role: "Viewer",
-    status: "Inactive",
+    id: 1011,
+    company: "Prism Analytics",
+    domain: "prism-analytics.io",
+    owner: "Zoe Ramirez",
+    plan: "Enterprise",
+    seats: 600,
+    mrr: 24000,
+    renewal: "2026-12-01",
+    status: "Healthy",
+    region: "NA",
   },
   {
-    id: 12,
-    name: "Leo Thomas",
-    email: "leo@example.com",
-    role: "Admin",
-    status: "Active",
+    id: 1012,
+    company: "Redwood Telecom",
+    domain: "redwood-telecom.com",
+    owner: "Elijah Scott",
+    plan: "Pro",
+    seats: 90,
+    mrr: 5800,
+    renewal: "2026-04-28",
+    status: "Healthy",
+    region: "EMEA",
   },
   {
-    id: 13,
-    name: "Mia Jackson",
-    email: "mia@example.com",
-    role: "Editor",
-    status: "Active",
+    id: 1013,
+    company: "Vaulted Security",
+    domain: "fraudlabs.io",
+    owner: "Nora Bennett",
+    plan: "Enterprise",
+    seats: 220,
+    mrr: 14000,
+    renewal: "2026-03-05",
+    status: "At Risk",
+    region: "NA",
   },
   {
-    id: 14,
-    name: "Nate Harris",
-    email: "nate@example.com",
-    role: "Viewer",
-    status: "Inactive",
+    id: 1014,
+    company: "Beacon Mobility",
+    domain: "beaconmobility.com",
+    owner: "James Reed",
+    plan: "Starter",
+    seats: 8,
+    mrr: 0,
+    renewal: "2026-08-15",
+    status: "Healthy",
+    region: "APAC",
   },
   {
-    id: 15,
-    name: "Olivia Martin",
-    email: "olivia@example.com",
-    role: "Admin",
-    status: "Active",
+    id: 1015,
+    company: "Summit Commerce",
+    domain: "summitcommerce.com",
+    owner: "Ava Patel",
+    plan: "Pro",
+    seats: 160,
+    mrr: 7800,
+    renewal: "2026-03-20",
+    status: "Healthy",
+    region: "NA",
   },
   {
-    id: 16,
-    name: "Paul Garcia",
-    email: "paul@example.com",
-    role: "Editor",
-    status: "Active",
+    id: 1016,
+    company: "Zephyr Cloud",
+    domain: "zephyrcloud.dev",
+    owner: "Harper Miles",
+    plan: "Enterprise",
+    seats: 310,
+    mrr: 15600,
+    renewal: "2026-02-26",
+    status: "Churned",
+    region: "NA",
   },
   {
-    id: 17,
-    name: "Quinn Martinez",
-    email: "quinn@example.com",
-    role: "Viewer",
-    status: "Inactive",
+    id: 1017,
+    company: "Quanta Devices",
+    domain: "quanta.devices",
+    owner: "Leo Park",
+    plan: "Pro",
+    seats: 45,
+    mrr: 3200,
+    renewal: "2026-05-02",
+    status: "Healthy",
+    region: "APAC",
   },
   {
-    id: 18,
-    name: "Rachel Robinson",
-    email: "rachel@example.com",
-    role: "Admin",
-    status: "Active",
-  },
-  {
-    id: 19,
-    name: "Sam Clark",
-    email: "sam@example.com",
-    role: "Editor",
-    status: "Active",
-  },
-  {
-    id: 20,
-    name: "Tina Rodriguez",
-    email: "tina@example.com",
-    role: "Viewer",
-    status: "Inactive",
-  },
-  {
-    id: 21,
-    name: "Uma Lewis",
-    email: "uma@example.com",
-    role: "Admin",
-    status: "Active",
-  },
-  {
-    id: 22,
-    name: "Victor Lee",
-    email: "victor@example.com",
-    role: "Editor",
-    status: "Active",
-  },
-  {
-    id: 23,
-    name: "Wendy Walker",
-    email: "wendy@example.com",
-    role: "Viewer",
-    status: "Inactive",
-  },
-  {
-    id: 24,
-    name: "Xander Hall",
-    email: "xander@example.com",
-    role: "Admin",
-    status: "Active",
-  },
-  {
-    id: 25,
-    name: "Yara Allen",
-    email: "yara@example.com",
-    role: "Editor",
-    status: "Active",
+    id: 1018,
+    company: "Bluewave Maritime",
+    domain: "bluewave.io",
+    owner: "Isla Grant",
+    plan: "Starter",
+    seats: 70,
+    mrr: 1300,
+    renewal: "2026-03-29",
+    status: "At Risk",
+    region: "EMEA",
   },
 ];
 
-const STATUS_STYLES: Record<string, string> = {
-  Active: "bg-green-50 text-green-700 border border-green-200",
-  Inactive: "bg-grey-100 text-grey-300 border border-grey-200",
+const STATUS_STYLES: Record<Account["status"], string> = {
+  Healthy: "bg-green-50 text-green-700 border border-green-200",
+  "At Risk": "bg-amber-50 text-amber-700 border border-amber-200",
+  Churned: "bg-red-50 text-red-700 border border-red-200",
 };
 
-const ROLE_STYLES: Record<string, string> = {
-  Admin: "bg-primary-100 text-primary-500 border border-primary-200",
-  Editor: "bg-amber-50 text-amber-700 border border-amber-200",
-  Viewer: "bg-white-200 text-dark-200 border border-grey-100",
+const PLAN_STYLES: Record<Account["plan"], string> = {
+  Starter: "bg-slate-50 text-slate-700 border border-slate-200",
+  Pro: "bg-indigo-50 text-indigo-700 border border-indigo-200",
+  Enterprise: "bg-purple-50 text-purple-700 border border-purple-200",
 };
 
-const COLUMNS: Column<User>[] = [
-  { key: "id", label: "ID", sortable: true, width: 60, align: "center" },
-  { key: "name", label: "Name", sortable: true },
-  { key: "email", label: "Email", sortable: true },
+const formatCurrency = (value: number) =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  }).format(value || 0);
+
+const toDate = (value: string) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+const formatDate = (value: string) => {
+  const date = toDate(value);
+  if (!date) return "-";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "2-digit",
+    year: "numeric",
+  }).format(date);
+};
+
+const daysUntil = (value: string) => {
+  const date = toDate(value);
+  if (!date) return null;
+  const diff = date.getTime() - Date.now();
+  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+};
+
+const COLUMNS: Column<Account>[] = [
+  { key: "id", label: "ID", sortable: true, width: 70, align: "center" },
+  { key: "company", label: "Company", sortable: true },
+  { key: "domain", label: "Domain", sortable: true },
+  { key: "owner", label: "Owner", sortable: true },
   {
-    key: "role",
-    label: "Role",
+    key: "plan",
+    label: "Plan",
     sortable: true,
     showFilter: true,
     render: (value) => (
       <span
-        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${ROLE_STYLES[value as string] ?? ""}`}
+        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${PLAN_STYLES[value as Account["plan"]]}`}
       >
         {value as string}
       </span>
     ),
+  },
+  { key: "seats", label: "Seats", sortable: true, align: "right" },
+  {
+    key: "mrr",
+    label: "MRR",
+    sortable: true,
+    align: "right",
+    render: (value) => formatCurrency(Number(value)),
+  },
+  {
+    key: "renewal",
+    label: "Renewal",
+    sortable: true,
+    render: (value) => formatDate(String(value)),
   },
   {
     key: "status",
@@ -221,14 +313,118 @@ const COLUMNS: Column<User>[] = [
     showFilter: true,
     render: (value) => (
       <span
-        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_STYLES[value as string] ?? ""}`}
+        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_STYLES[value as Account["status"]]}`}
       >
         <span
-          className={`w-1.5 h-1.5 rounded-full ${value === "Active" ? "bg-green-500" : "bg-grey-300"}`}
+          className={`w-1.5 h-1.5 rounded-full ${
+            value === "Healthy"
+              ? "bg-green-500"
+              : value === "At Risk"
+                ? "bg-amber-500"
+                : "bg-red-500"
+          }`}
         />
         {value as string}
       </span>
     ),
+  },
+  { key: "region", label: "Region", sortable: true, showFilter: true },
+];
+
+const WATCHLIST = new Set(["fraudlabs.io", "shadowit.co"]);
+
+const delay = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(resolve, ms);
+    if (!signal) return;
+    const onAbort = () => {
+      clearTimeout(timeout);
+      reject(new Error("aborted"));
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+
+const RULES: Rule<Account>[] = [
+  {
+    column: "domain",
+    condition: (value) => {
+      const domain = String(value || "").trim();
+      return (
+        domain.length === 0 ||
+        domain.includes(" ") ||
+        domain.startsWith("http") ||
+        !domain.includes(".")
+      );
+    },
+    action: "error",
+    message: "Invalid domain format",
+  },
+  {
+    column: "domain",
+    condition: async (value, _row, ctx) => {
+      const domain = String(value || "").trim().toLowerCase();
+      if (!domain) return false;
+      try {
+        await delay(160, ctx.signal);
+      } catch {
+        return false;
+      }
+      return WATCHLIST.has(domain);
+    },
+    action: "error",
+    message: "Domain is on the watchlist",
+  },
+  {
+    column: "status",
+    condition: (value) => value === "Churned",
+    action: "error",
+    message: "Account has churned",
+  },
+  {
+    column: "status",
+    condition: (value) => value === "At Risk",
+    action: "warn",
+    message: "Account is at risk",
+  },
+  {
+    column: "renewal",
+    condition: (value) => {
+      const days = daysUntil(String(value));
+      return typeof days === "number" && days < 0;
+    },
+    action: "error",
+    message: "Renewal overdue",
+  },
+  {
+    column: "renewal",
+    condition: (value) => {
+      const days = daysUntil(String(value));
+      return typeof days === "number" && days >= 0 && days <= 30;
+    },
+    action: "warn",
+    message: "Renewal within 30 days",
+  },
+  {
+    column: "plan",
+    condition: (_value, row) => row.plan === "Starter" && row.seats > 50,
+    action: "warn",
+    message: "Starter plan above 50 seats",
+  },
+  {
+    column: "mrr",
+    condition: (_value, row) => row.mrr <= 0,
+    action: "warn",
+    message: "No monthly recurring revenue",
+  },
+  {
+    column: "mrr",
+    condition: (_value, row) => row.plan === "Enterprise" && row.mrr < 2000,
+    action: "info",
+    message: "Enterprise MRR is unusually low",
   },
 ];
 
@@ -237,21 +433,54 @@ export default function Home() {
     <main className="p-8 min-h-screen bg-white-150 dark:bg-slate-950 transition-colors duration-200">
       <div className="mb-6">
         <h1 className="text-2xl font-semibold text-dark-300 dark:text-slate-100">
-          AdvancedTable Demo
+          RGGrid Company Accounts
         </h1>
         <p className="text-sm text-grey-300 mt-1 dark:text-slate-400">
-          {SAMPLE_DATA.length} users · sorting, filtering, pagination &amp;
+          {SAMPLE_DATA.length} accounts · sorting, filtering, pagination &amp;
           column resizing
         </p>
       </div>
-      <AdvancedTable<User>
-        data={SAMPLE_DATA}
-        columns={COLUMNS}
-        defaultPageSize={10}
-        pagination
-        sortable
-        resizable
-      />
+      <div className="space-y-10">
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+              With Rules Engine
+            </h2>
+            <p className="text-xs text-grey-300 dark:text-slate-400">
+              Validations include async watchlist checks, renewal risk, and plan
+              limits.
+            </p>
+          </div>
+          <AdvancedTable<Account>
+            data={SAMPLE_DATA}
+            columns={COLUMNS}
+            rules={RULES}
+            defaultPageSize={10}
+            pagination
+            sortable
+            resizable
+          />
+        </section>
+
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+              Without Rules Engine
+            </h2>
+            <p className="text-xs text-grey-300 dark:text-slate-400">
+              Same dataset, standard grid visuals only.
+            </p>
+          </div>
+          <AdvancedTable<Account>
+            data={SAMPLE_DATA}
+            columns={COLUMNS}
+            defaultPageSize={10}
+            pagination
+            sortable
+            resizable
+          />
+        </section>
+      </div>
     </main>
   );
 }

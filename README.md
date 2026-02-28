@@ -50,17 +50,53 @@ import "@rg-grid/rg-grid/styles.css";
 import { RGGrid } from "@rg-grid/rg-grid";
 import type { Column } from "@rg-grid/rg-grid";
 
-type User = { id: number; name: string; role: string };
+type Account = {
+  id: number;
+  company: string;
+  domain: string;
+  owner: string;
+  plan: "Starter" | "Pro" | "Enterprise";
+  seats: number;
+  mrr: number;
+  renewal: string;
+  status: "Healthy" | "At Risk" | "Churned";
+};
 
-const columns: Column<User>[] = [
-  { key: "id", label: "ID" },
-  { key: "name", label: "Name", sortable: true },
-  { key: "role", label: "Role", showFilter: true },
+const columns: Column<Account>[] = [
+  { key: "id", label: "ID", sortable: true, width: 70, align: "center" },
+  { key: "company", label: "Company", sortable: true },
+  { key: "domain", label: "Domain", sortable: true },
+  { key: "owner", label: "Owner", sortable: true },
+  { key: "plan", label: "Plan", sortable: true, showFilter: true },
+  { key: "seats", label: "Seats", sortable: true, align: "right" },
+  { key: "mrr", label: "MRR", sortable: true, align: "right" },
+  { key: "renewal", label: "Renewal", sortable: true },
+  { key: "status", label: "Status", sortable: true, showFilter: true },
 ];
 
-const data: User[] = [
-  { id: 1, name: "Alice", role: "Admin" },
-  { id: 2, name: "Bob", role: "Editor" },
+const data: Account[] = [
+  {
+    id: 1001,
+    company: "Northwind Logistics",
+    domain: "northwind.io",
+    owner: "Ava Patel",
+    plan: "Enterprise",
+    seats: 240,
+    mrr: 12400,
+    renewal: "2026-04-12",
+    status: "Healthy",
+  },
+  {
+    id: 1002,
+    company: "Nimbus Health",
+    domain: "nimbushealth.com",
+    owner: "Noah Kim",
+    plan: "Pro",
+    seats: 85,
+    mrr: 5200,
+    renewal: "2026-03-12",
+    status: "At Risk",
+  },
 ];
 
 export default function Page() {
@@ -89,6 +125,71 @@ Rows can be reordered by dragging the handle column. Reordering is disabled whil
   showRowDragHandle
   getRowId={(row) => row.id}
 />
+```
+
+## Rules Engine
+
+Add conditional rule checks per column. When a rule matches, the cell gets a colored border and shows the rule message in a themed tooltip on hover.
+
+```tsx
+import type { Rule } from "@rg-grid/rg-grid";
+
+const rules: Rule<Account>[] = [
+  {
+    column: "domain",
+    condition: (value) => !String(value || "").includes("."),
+    action: "error",
+    message: "Invalid domain",
+  },
+  {
+    column: "status",
+    condition: (value) => value === "At Risk",
+    action: "warn",
+    message: "Account is at risk",
+  },
+];
+
+<RGGrid data={data} columns={columns} rules={rules} />;
+```
+
+> Tip: memoize `rules` with `useMemo` to avoid unnecessary recomputation.
+
+### Async rules
+
+Rules can be async — return a `Promise<boolean>` from `condition`. A context object is provided with an abort `signal` and a `cache` map for sharing across rules.
+
+```tsx
+const rules: Rule<User>[] = [
+  {
+    column: "domain",
+    condition: async (value, _row, ctx) => {
+      const domain = String(value || \"\").toLowerCase();
+      const cached = ctx.cache.get(domain);
+      if (cached !== undefined) return cached;
+
+      const res = await fetch(`/api/watchlist?domain=${domain}`, {
+        signal: ctx.signal,
+      });
+      const json = await res.json();
+      ctx.cache.set(domain, json.flagged);
+      return json.flagged;
+    },
+    action: \"error\",
+    message: \"Domain is on the watchlist\",
+  },
+];
+```
+
+If you need to build custom UI or analytics on top of rule results, use the hook directly:
+
+```tsx
+import { useGridRules } from "@rg-grid/rg-grid";
+
+const { getCellMeta } = useGridRules(data, rules, {
+  getRowId: (row) => row.id,
+});
+
+const meta = getCellMeta("row-1", "email");
 ```
 
 ## Scrollable Body
@@ -322,6 +423,7 @@ export default function Header() {
 | `handleRowClicked`       | `(row, index, router) => void` | —                       | Row click callback                                                                                  |
 | `storageKey`             | `string`                       | `'table_rows_per_page'` | localStorage key for persisted page size                                                            |
 | `showThemeSwitch`        | `boolean`                      | `true`                  | `false` hides the toggle **and** stops reading `localStorage` — the wrapper class governs the theme |
+| `rules`                  | `Rule<T>[]`                    | —                       | Conditional cell rules with visual indicators and tooltips                                          |
 
 ### Column definition
 
@@ -357,6 +459,7 @@ import type { RGGridProps } from "@rg-grid/rg-grid"; // ✅ preferred
 import type { AdvancedTableProps } from "@rg-grid/rg-grid"; // ✅ legacy alias
 import type { Column } from "@rg-grid/rg-grid";
 import type { DarkLightModeSwitchProps } from "@rg-grid/rg-grid";
+import type { Rule, RuleAction, RuleCondition, RuleContext } from "@rg-grid/rg-grid";
 ```
 
 ## Support

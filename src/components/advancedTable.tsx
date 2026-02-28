@@ -25,6 +25,7 @@ import { Input } from "./input";
 import { createPortal } from "react-dom";
 import RowsPerPageDropdown from "./rowsPerPage";
 import { DarkLightModeSwitch } from "./darkLightModeSwitch";
+import { useGridRules, type Rule, type RuleAction } from "../hooks/useGridRules";
 
 export type Column<T> = {
   key: keyof T | string;
@@ -42,6 +43,7 @@ export type Column<T> = {
 export type AdvancedTableProps<T> = {
   data: T[];
   columns: Column<T>[];
+  rules?: Rule<T>[];
   defaultPageSize?: number;
   sortable?: boolean;
   resizable?: boolean;
@@ -118,6 +120,7 @@ export default function AdvancedTable<T extends Record<string, any>>({
   defaultPageSize = 10,
   sortable = true,
   resizable = true,
+  rules,
   rowReorderable = true,
   showRowDragHandle = true,
   getRowId,
@@ -229,12 +232,66 @@ export default function AdvancedTable<T extends Record<string, any>>({
     top: 0,
     left: 0,
   });
+  const [ruleTooltip, setRuleTooltip] = useState<{
+    message: string;
+    action: RuleAction;
+    top: number;
+    left: number;
+  } | null>(null);
 
   const storedRowsPerPageRef = useRef<number | "all">(defaultPageSize);
+
+  const showRuleTooltip = useCallback(
+    (
+      event: React.MouseEvent<HTMLElement>,
+      message: string,
+      action: RuleAction,
+    ) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const viewportWidth =
+        typeof window !== "undefined" ? window.innerWidth : rect.right + 16;
+      const tooltipWidth = 280;
+      const gutter = 12;
+      const rawLeft = rect.left + window.scrollX;
+      const maxLeft = window.scrollX + viewportWidth - tooltipWidth - gutter;
+      const clampedLeft = Math.max(gutter, Math.min(rawLeft, maxLeft));
+      const top = rect.bottom + window.scrollY + 8;
+      setRuleTooltip({
+        message,
+        action,
+        top,
+        left: clampedLeft,
+      });
+    },
+    [],
+  );
+
+  const hideRuleTooltip = useCallback(() => {
+    setRuleTooltip(null);
+  }, []);
 
   useEffect(() => {
     setTableData(safeData);
   }, [safeData]);
+
+  useEffect(() => {
+    const handleScroll = () => {
+      setRuleTooltip(null);
+    };
+    const node = tableRef.current;
+    if (node) {
+      node.addEventListener("scroll", handleScroll, { passive: true });
+    }
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    window.addEventListener("resize", handleScroll);
+    return () => {
+      if (node) {
+        node.removeEventListener("scroll", handleScroll);
+      }
+      window.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("resize", handleScroll);
+    };
+  }, []);
 
   const rowObjectIndexMap = useMemo(() => {
     const map = new WeakMap<object, number>();
@@ -536,6 +593,23 @@ export default function AdvancedTable<T extends Record<string, any>>({
   const paginatedData = pagination
     ? searchedData.slice(startIndex, startIndex + effectiveRowsPerPage)
     : searchedData;
+
+  const resolveRuleRowId = useCallback(
+    (row: T, index: number) => {
+      const mappedIndex =
+        row && typeof row === "object"
+          ? rowObjectIndexMap.get(row as object)
+          : undefined;
+      const fallbackIndex = mappedIndex ?? startIndex + index;
+      return resolveRowId(row, fallbackIndex);
+    },
+    [resolveRowId, rowObjectIndexMap, startIndex],
+  );
+
+  const { getCellMeta } = useGridRules<T>(paginatedData, rules, {
+    getRowId: resolveRuleRowId,
+    getValue,
+  });
 
 
   // Resize column
@@ -1283,16 +1357,41 @@ export default function AdvancedTable<T extends Record<string, any>>({
                               value = "-";
                             }
 
+                            const ruleMeta = getCellMeta(
+                              rowId,
+                              String(col.key),
+                            );
+                            const ruleAction = ruleMeta?.action;
+                            const ruleMessage = ruleMeta?.messages
+                              ?.filter(Boolean)
+                              .join(" • ");
+                            const ruleClass = ruleAction
+                              ? ` rg-rule-cell rg-rule-${ruleAction}`
+                              : "";
+
                             return (
                               <td
                                 key={String(col.key)}
-                                className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm whitespace-normal sm:whitespace-nowrap break-words overflow-hidden text-ellipsis${
+                                className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm whitespace-normal sm:whitespace-nowrap break-words overflow-hidden text-ellipsis${ruleClass}${
                                   col.align === "center"
                                     ? " text-center"
                                     : col.align === "right"
                                       ? " text-right"
                                       : " text-left"
                                 }`}
+                                data-rule={ruleAction}
+                                data-rule-count={
+                                  ruleMeta?.matches?.length
+                                    ? ruleMeta.matches.length
+                                    : undefined
+                                }
+                                data-rule-message={ruleMessage || undefined}
+                                onMouseEnter={(e) => {
+                                  if (ruleMessage && ruleAction) {
+                                    showRuleTooltip(e, ruleMessage, ruleAction);
+                                  }
+                                }}
+                                onMouseLeave={hideRuleTooltip}
                               >
                                 {(() => {
                                   try {
@@ -1467,6 +1566,23 @@ export default function AdvancedTable<T extends Record<string, any>>({
                     </label>
                   ))}
                 </div>
+              </div>
+            </div>,
+            document.body,
+          )}
+        {ruleTooltip &&
+          createPortal(
+            <div className={`rg-grid rg-theme-${theme}`}>
+              <div
+                className={`rg-rule-tooltip rg-rule-tooltip-${ruleTooltip.action}`}
+                style={{
+                  top: `${ruleTooltip.top}px`,
+                  left: `${ruleTooltip.left}px`,
+                }}
+                role="tooltip"
+                aria-live="polite"
+              >
+                {ruleTooltip.message}
               </div>
             </div>,
             document.body,

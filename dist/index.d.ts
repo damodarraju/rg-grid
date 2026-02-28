@@ -1,6 +1,41 @@
 import * as react_jsx_runtime from 'react/jsx-runtime';
 import React, { ReactElement } from 'react';
 
+type RuleAction = "error" | "warn" | "info";
+type RuleContext = {
+    signal: AbortSignal;
+    cache: Map<string, any>;
+};
+type RuleCondition<T> = (value: any, row: T, context: RuleContext) => boolean | Promise<boolean>;
+type Rule<T> = {
+    column: keyof T | string;
+    condition: RuleCondition<T>;
+    action: RuleAction;
+    message: string;
+};
+type RuleMatch<T> = {
+    action: RuleAction;
+    message: string;
+    rule: Rule<T>;
+    column: string;
+    row: T;
+    value: any;
+};
+type CellRuleMeta<T> = {
+    action: RuleAction;
+    messages: string[];
+    matches: RuleMatch<T>[];
+};
+type GridRulesState<T> = {
+    cellRules: Map<string, CellRuleMeta<T>>;
+    getCellMeta: (rowId: string, column: string) => CellRuleMeta<T> | undefined;
+};
+type UseGridRulesOptions<T> = {
+    getRowId?: (row: T, index: number) => string | number;
+    getValue?: (row: T, column: string) => any;
+};
+declare const useGridRules: <T>(data: T[], rules?: Rule<T>[], options?: UseGridRulesOptions<T>) => GridRulesState<T>;
+
 type Column<T> = {
     key: keyof T | string;
     label: string;
@@ -16,6 +51,7 @@ type Column<T> = {
 type AdvancedTableProps<T> = {
     data: T[];
     columns: Column<T>[];
+    rules?: Rule<T>[];
     defaultPageSize?: number;
     sortable?: boolean;
     resizable?: boolean;
@@ -33,7 +69,7 @@ type AdvancedTableProps<T> = {
      *  <div className="rg-theme-dark"><RGGrid ... showThemeSwitch={false} /></div> */
     showThemeSwitch?: boolean;
 };
-declare function AdvancedTable<T extends Record<string, any>>({ data, columns, defaultPageSize, sortable, resizable, rowReorderable, showRowDragHandle, getRowId, maxBodyHeight, pagination, searchRightSideElement, loading, handleRowClicked, storageKey, showThemeSwitch, }: AdvancedTableProps<T>): react_jsx_runtime.JSX.Element;
+declare function AdvancedTable<T extends Record<string, any>>({ data, columns, defaultPageSize, sortable, resizable, rules, rowReorderable, showRowDragHandle, getRowId, maxBodyHeight, pagination, searchRightSideElement, loading, handleRowClicked, storageKey, showThemeSwitch, }: AdvancedTableProps<T>): react_jsx_runtime.JSX.Element;
 
 type DarkLightModeSwitchProps = {
     /** Storage key for persisting theme preference. Defaults to "rg-theme" */
@@ -54,4 +90,4 @@ type DarkLightModeSwitchProps = {
  */
 declare function DarkLightModeSwitch({ storageKey, onChange, }?: DarkLightModeSwitchProps): react_jsx_runtime.JSX.Element;
 
-export { AdvancedTable, type AdvancedTableProps, type Column, DarkLightModeSwitch, type DarkLightModeSwitchProps, AdvancedTable as RGGrid, type AdvancedTableProps as RGGridProps };
+export { AdvancedTable, type AdvancedTableProps, type CellRuleMeta, type Column, DarkLightModeSwitch, type DarkLightModeSwitchProps, type GridRulesState, AdvancedTable as RGGrid, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, useGridRules };

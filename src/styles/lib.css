@@ -328,6 +328,51 @@
   text-align: left;
 }
 
+/* Rule indicators — subtle inset borders */
+.rg-grid tbody td.rg-rule-cell {
+  position: relative;
+  box-shadow: inset 0 0 0 1px transparent;
+}
+.rg-grid tbody td.rg-rule-error {
+  box-shadow: inset 0 0 0 1px var(--rg-status-danger-border);
+}
+.rg-grid tbody td.rg-rule-warn {
+  box-shadow: inset 0 0 0 1px var(--rg-status-warning-border);
+}
+.rg-grid tbody td.rg-rule-info {
+  box-shadow: inset 0 0 0 1px var(--rg-status-info-border);
+}
+
+/* Rule tooltip */
+.rg-grid .rg-rule-tooltip {
+  position: absolute;
+  z-index: 10000;
+  max-width: 280px;
+  padding: 8px 10px;
+  border-radius: var(--rg-radius-sm);
+  background-color: var(--rg-bg-surface);
+  border: 1px solid var(--rg-border-strong);
+  box-shadow: var(--rg-shadow-dropdown);
+  font-size: var(--rg-font-size-caption);
+  color: var(--rg-text-secondary);
+  pointer-events: none;
+  transition:
+    opacity var(--rg-motion-fast) var(--rg-motion-ease),
+    transform var(--rg-motion-fast) var(--rg-motion-ease);
+}
+.rg-grid .rg-rule-tooltip-error {
+  border-color: var(--rg-status-danger-border);
+  color: var(--rg-status-danger-text);
+}
+.rg-grid .rg-rule-tooltip-warn {
+  border-color: var(--rg-status-warning-border);
+  color: var(--rg-status-warning-text);
+}
+.rg-grid .rg-rule-tooltip-info {
+  border-color: var(--rg-status-info-border);
+  color: var(--rg-status-info-text);
+}
+
 /* Override Tailwind cell padding utilities */
 .rg-grid tbody td.px-4,
 .rg-grid tbody td.py-3,
