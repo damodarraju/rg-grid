@@ -1,5 +1,5 @@
-import * as react_jsx_runtime from 'react/jsx-runtime';
 import React, { ReactElement } from 'react';
+import * as react_jsx_runtime from 'react/jsx-runtime';
 
 type RuleAction = "error" | "warn" | "info";
 type RuleContext = {
@@ -36,11 +36,34 @@ type UseGridRulesOptions<T> = {
 };
 declare const useGridRules: <T>(data: T[], rules?: Rule<T>[], options?: UseGridRulesOptions<T>) => GridRulesState<T>;
 
+type AuditLog = {
+    rowId: string | number;
+    column: string;
+    oldValue: any;
+    newValue: any;
+    timestamp: number;
+    user?: string;
+};
+type AuditConfig = {
+    enabled: boolean;
+    getUser?: () => string;
+    onAuditLog?: (log: AuditLog) => void;
+};
+type AuditTrailApi = {
+    recordChange: (entry: Omit<AuditLog, "timestamp" | "user">) => void;
+    getAuditLogs: () => AuditLog[];
+    auditLogs: AuditLog[];
+    clearAuditLogs: () => void;
+    isCellEdited: (rowId: string | number, column: string) => boolean;
+};
+declare const useAuditTrail: (config?: AuditConfig) => AuditTrailApi;
+
 type Column<T> = {
     key: keyof T | string;
     label: string;
     sortable?: boolean;
     resizable?: boolean;
+    editable?: boolean;
     showFilter?: boolean;
     width?: number;
     minWidth?: number;
@@ -48,9 +71,15 @@ type Column<T> = {
     align?: "left" | "center" | "right";
     render?: (value: any, row: T) => React.ReactNode;
 };
+type RGGridHandle = {
+    getAuditLogs: () => AuditLog[];
+};
 type AdvancedTableProps<T> = {
     data: T[];
     columns: Column<T>[];
+    audit?: AuditConfig;
+    onAuditLog?: (log: AuditLog) => void;
+    editable?: boolean;
     rules?: Rule<T>[];
     defaultPageSize?: number;
     sortable?: boolean;
@@ -69,7 +98,9 @@ type AdvancedTableProps<T> = {
      *  <div className="rg-theme-dark"><RGGrid ... showThemeSwitch={false} /></div> */
     showThemeSwitch?: boolean;
 };
-declare function AdvancedTable<T extends Record<string, any>>({ data, columns, defaultPageSize, sortable, resizable, rules, rowReorderable, showRowDragHandle, getRowId, maxBodyHeight, pagination, searchRightSideElement, loading, handleRowClicked, storageKey, showThemeSwitch, }: AdvancedTableProps<T>): react_jsx_runtime.JSX.Element;
+declare const AdvancedTable: <T extends Record<string, any>>(props: AdvancedTableProps<T> & {
+    ref?: React.Ref<RGGridHandle>;
+}) => JSX.Element;
 
 type DarkLightModeSwitchProps = {
     /** Storage key for persisting theme preference. Defaults to "rg-theme" */
@@ -90,4 +121,4 @@ type DarkLightModeSwitchProps = {
  */
 declare function DarkLightModeSwitch({ storageKey, onChange, }?: DarkLightModeSwitchProps): react_jsx_runtime.JSX.Element;
 
-export { AdvancedTable, type AdvancedTableProps, type CellRuleMeta, type Column, DarkLightModeSwitch, type DarkLightModeSwitchProps, type GridRulesState, AdvancedTable as RGGrid, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, useGridRules };
+export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRuleMeta, type Column, DarkLightModeSwitch, type DarkLightModeSwitchProps, type GridRulesState, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, useAuditTrail, useGridRules };

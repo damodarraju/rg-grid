@@ -19,6 +19,13 @@ export type {
   GridRulesState,
 } from "./hooks/useGridRules";
 
+// ─── Audit trail ─────────────────────────────────────────────────────────────
+export { useAuditTrail } from "./hooks/useAuditTrail";
+export type { AuditLog, AuditConfig, AuditTrailApi } from "./hooks/useAuditTrail";
+
 // ─── Legacy aliases (backward compatible) ────────────────────────────────────
 export { default as AdvancedTable } from "./components/advancedTable";
-export type { AdvancedTableProps } from "./components/advancedTable";
+export type {
+  AdvancedTableProps,
+  RGGridHandle,
+} from "./components/advancedTable";

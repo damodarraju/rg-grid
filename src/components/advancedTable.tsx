@@ -5,6 +5,7 @@ import React, {
   ReactElement,
   useCallback,
   useMemo,
+  useImperativeHandle,
 } from "react";
 import {
   ArrowDown,
@@ -26,12 +27,18 @@ import { createPortal } from "react-dom";
 import RowsPerPageDropdown from "./rowsPerPage";
 import { DarkLightModeSwitch } from "./darkLightModeSwitch";
 import { useGridRules, type Rule, type RuleAction } from "../hooks/useGridRules";
+import {
+  useAuditTrail,
+  type AuditLog,
+  type AuditConfig,
+} from "../hooks/useAuditTrail";
 
 export type Column<T> = {
   key: keyof T | string;
   label: string;
   sortable?: boolean;
   resizable?: boolean;
+  editable?: boolean;
   showFilter?: boolean;
   width?: number;
   minWidth?: number;
@@ -40,9 +47,18 @@ export type Column<T> = {
   render?: (value: any, row: T) => React.ReactNode;
 };
 
+export type RGGridHandle = {
+  getAuditLogs: () => AuditLog[];
+  clearAuditLogs: () => void;
+};
+
 export type AdvancedTableProps<T> = {
   data: T[];
   columns: Column<T>[];
+  audit?: AuditConfig;
+  onAuditLog?: (log: AuditLog) => void;
+  onAuditLogsChange?: (logs: AuditLog[]) => void;
+  editable?: boolean;
   rules?: Rule<T>[];
   defaultPageSize?: number;
   sortable?: boolean;
@@ -73,6 +89,44 @@ const getValue = (obj: any, key: string): any => {
     }
     return undefined;
   }, obj);
+};
+
+const setValue = (obj: any, key: string, value: any): any => {
+  if (!obj || !key || typeof obj !== "object") return obj;
+  const parts = key.split(".");
+  const root = Array.isArray(obj) ? [...obj] : { ...obj };
+  let cursor: any = root;
+  let source: any = obj;
+
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const part = parts[i];
+    const sourceValue = source?.[part];
+    const nextBranch =
+      sourceValue && typeof sourceValue === "object"
+        ? Array.isArray(sourceValue)
+          ? [...sourceValue]
+          : { ...sourceValue }
+        : {};
+    cursor[part] = nextBranch;
+    cursor = nextBranch;
+    source = sourceValue;
+  }
+
+  cursor[parts[parts.length - 1]] = value;
+  return root;
+};
+
+const coerceValue = (raw: string, previous: any) => {
+  if (typeof previous === "number") {
+    const parsed = Number(raw);
+    return Number.isNaN(parsed) ? raw : parsed;
+  }
+  if (typeof previous === "boolean") {
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === "true" || normalized === "1") return true;
+    if (normalized === "false" || normalized === "0") return false;
+  }
+  return raw;
 };
 
 // Helper: Flatten object for searching
@@ -114,24 +168,30 @@ const getUrlParams = () => {
   };
 };
 
-export default function AdvancedTable<T extends Record<string, any>>({
-  data = [],
-  columns = [],
-  defaultPageSize = 10,
-  sortable = true,
-  resizable = true,
-  rules,
-  rowReorderable = true,
-  showRowDragHandle = true,
-  getRowId,
-  maxBodyHeight,
-  pagination = true,
-  searchRightSideElement,
-  loading = false,
-  handleRowClicked,
-  storageKey = DEFAULT_STORAGE_KEY,
-  showThemeSwitch = true,
-}: AdvancedTableProps<T>) {
+function AdvancedTableInner<T extends Record<string, any>>(
+  {
+    data = [],
+    columns = [],
+    audit,
+    onAuditLog,
+    editable = false,
+    rules,
+    defaultPageSize = 10,
+    sortable = true,
+    resizable = true,
+    rowReorderable = true,
+    showRowDragHandle = true,
+    getRowId,
+    maxBodyHeight,
+    pagination = true,
+    searchRightSideElement,
+    loading = false,
+    handleRowClicked,
+    storageKey = DEFAULT_STORAGE_KEY,
+    showThemeSwitch = true,
+  }: AdvancedTableProps<T>,
+  ref: React.Ref<RGGridHandle>,
+) {
   // Theme — SSR-safe: start with light, hydrate after first client paint.
   //
   // When showThemeSwitch={true}  → reads/writes localStorage; applies rg-theme-{theme}
@@ -219,6 +279,12 @@ export default function AdvancedTable<T extends Record<string, any>>({
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
   const flipPositionsRef = useRef<Map<string, number> | null>(null);
   const lastReorderTargetRef = useRef<string | null>(null);
+  const [editingCell, setEditingCell] = useState<{
+    rowId: string;
+    column: string;
+  } | null>(null);
+  const [editingValue, setEditingValue] = useState("");
+  const editInputRef = useRef<HTMLInputElement>(null);
 
   const [activeFilters, setActiveFilters] = useState<Record<string, string[]>>(
     {},
@@ -240,6 +306,26 @@ export default function AdvancedTable<T extends Record<string, any>>({
   } | null>(null);
 
   const storedRowsPerPageRef = useRef<number | "all">(defaultPageSize);
+
+  const auditEnabled = audit?.enabled ?? false;
+  const auditConfig = useMemo(
+    () => ({
+      enabled: auditEnabled,
+      getUser: audit?.getUser,
+      onAuditLog,
+    }),
+    [auditEnabled, audit?.getUser, onAuditLog],
+  );
+  const { recordChange, getAuditLogs, isCellEdited } =
+    useAuditTrail(auditConfig);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getAuditLogs,
+    }),
+    [getAuditLogs],
+  );
 
   const showRuleTooltip = useCallback(
     (
@@ -273,6 +359,15 @@ export default function AdvancedTable<T extends Record<string, any>>({
   useEffect(() => {
     setTableData(safeData);
   }, [safeData]);
+
+  useEffect(() => {
+    if (!editingCell) return;
+    const focusInput = () => {
+      editInputRef.current?.focus();
+      editInputRef.current?.select();
+    };
+    requestAnimationFrame(focusInput);
+  }, [editingCell]);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -872,6 +967,57 @@ export default function AdvancedTable<T extends Record<string, any>>({
     cleanupRowDrag();
   };
 
+  const beginCellEdit = (
+    rowId: string,
+    columnKey: string,
+    value: any,
+  ) => {
+    setEditingCell({ rowId, column: columnKey });
+    setEditingValue(value === null || value === undefined ? "" : String(value));
+  };
+
+  const cancelCellEdit = () => {
+    setEditingCell(null);
+  };
+
+  const commitCellEdit = (rowId: string, columnKey: string) => {
+    let logPayload:
+      | { rowId: string | number; column: string; oldValue: any; newValue: any }
+      | null = null;
+
+    setTableData((prev) => {
+      let updated = false;
+      const next = prev.map((row, idx) => {
+        const currentRowId = resolveRowId(row, idx);
+        if (currentRowId !== rowId) return row;
+
+        const oldValue = getValue(row, columnKey);
+        const newValue = coerceValue(editingValue, oldValue);
+
+        if (Object.is(oldValue, newValue)) {
+          return row;
+        }
+
+        updated = true;
+        logPayload = {
+          rowId,
+          column: columnKey,
+          oldValue,
+          newValue,
+        };
+        return setValue(row, columnKey, newValue);
+      });
+
+      return updated ? next : prev;
+    });
+
+    if (logPayload) {
+      recordChange(logPayload);
+    }
+
+    setEditingCell(null);
+  };
+
   const handleFilterIconClick = (
     e: React.MouseEvent<SVGSVGElement, MouseEvent>,
     colKey: string,
@@ -1343,7 +1489,10 @@ export default function AdvancedTable<T extends Record<string, any>>({
                             </td>
                           )}
                           {orderedColumns.map((col) => {
-                            let value = getValue(row, String(col.key));
+                            const columnKey = String(col.key);
+                            const rawValue = getValue(row, columnKey);
+                            let value = rawValue;
+
                             if (Array.isArray(value)) {
                               value = value
                                 .map((item) => item?.name || String(item))
@@ -1357,10 +1506,13 @@ export default function AdvancedTable<T extends Record<string, any>>({
                               value = "-";
                             }
 
-                            const ruleMeta = getCellMeta(
-                              rowId,
-                              String(col.key),
-                            );
+                            const isEditable =
+                              (col.editable ?? editable) === true;
+                            const isEditing =
+                              editingCell?.rowId === rowId &&
+                              editingCell?.column === columnKey;
+
+                            const ruleMeta = getCellMeta(rowId, columnKey);
                             const ruleAction = ruleMeta?.action;
                             const ruleMessage = ruleMeta?.messages
                               ?.filter(Boolean)
@@ -1369,10 +1521,20 @@ export default function AdvancedTable<T extends Record<string, any>>({
                               ? ` rg-rule-cell rg-rule-${ruleAction}`
                               : "";
 
+                            const editableClass =
+                              isEditable && !isEditing
+                                ? " rg-cell-editable"
+                                : "";
+
+                            const editedClass =
+                              auditEnabled && isCellEdited(rowId, columnKey)
+                                ? " rg-cell-edited"
+                                : "";
+
                             return (
                               <td
-                                key={String(col.key)}
-                                className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm whitespace-normal sm:whitespace-nowrap break-words overflow-hidden text-ellipsis${ruleClass}${
+                                key={columnKey}
+                                className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm whitespace-normal sm:whitespace-nowrap break-words overflow-hidden text-ellipsis${ruleClass}${editedClass}${editableClass}${
                                   col.align === "center"
                                     ? " text-center"
                                     : col.align === "right"
@@ -1386,23 +1548,58 @@ export default function AdvancedTable<T extends Record<string, any>>({
                                     : undefined
                                 }
                                 data-rule-message={ruleMessage || undefined}
+                                data-edited={
+                                  auditEnabled && isCellEdited(rowId, columnKey)
+                                    ? "true"
+                                    : undefined
+                                }
                                 onMouseEnter={(e) => {
                                   if (ruleMessage && ruleAction) {
                                     showRuleTooltip(e, ruleMessage, ruleAction);
                                   }
                                 }}
                                 onMouseLeave={hideRuleTooltip}
+                                onDoubleClick={(e) => {
+                                  if (!isEditable) return;
+                                  e.stopPropagation();
+                                  beginCellEdit(rowId, columnKey, rawValue);
+                                }}
                               >
-                                {(() => {
-                                  try {
-                                    return col.render
-                                      ? col.render(value, row)
-                                      : value;
-                                  } catch (e) {
-                                    console.error("Render error:", e);
-                                    return value || "-";
-                                  }
-                                })()}
+                                {isEditing ? (
+                                  <input
+                                    ref={editInputRef}
+                                    className="rg-cell-edit-input"
+                                    value={editingValue}
+                                    onChange={(e) =>
+                                      setEditingValue(e.target.value)
+                                    }
+                                    onBlur={() =>
+                                      commitCellEdit(rowId, columnKey)
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        commitCellEdit(rowId, columnKey);
+                                      }
+                                      if (e.key === "Escape") {
+                                        e.preventDefault();
+                                        cancelCellEdit();
+                                      }
+                                    }}
+                                    onClick={(e) => e.stopPropagation()}
+                                  />
+                                ) : (
+                                  (() => {
+                                    try {
+                                      return col.render
+                                        ? col.render(value, row)
+                                        : value;
+                                    } catch (e) {
+                                      console.error("Render error:", e);
+                                      return value || "-";
+                                    }
+                                  })()
+                                )}
                               </td>
                             );
                           })}
@@ -1591,3 +1788,12 @@ export default function AdvancedTable<T extends Record<string, any>>({
     </div>
   );
 }
+
+const AdvancedTable = React.forwardRef(AdvancedTableInner) as <T extends Record<
+  string,
+  any
+>>(
+  props: AdvancedTableProps<T> & { ref?: React.Ref<RGGridHandle> },
+) => JSX.Element;
+
+export default AdvancedTable;
