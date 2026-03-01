@@ -33,12 +33,24 @@ export type { WorkflowConfig, WorkflowApi } from "./hooks/useWorkflow";
 
 // ─── Plugin system ───────────────────────────────────────────────────────────
 export type {
+  CoreRow,
+  ViewRow,
+  GridContext,
+  GridApi,
+  FeaturePlugin,
+  LegacyGridPlugin,
   GridPlugin,
   GridPluginHooks,
   CellRenderContext,
   CellRenderResult,
   DataChangeContext,
 } from "./plugins/types";
+export { useFeaturePipeline, sortFeaturePlugins } from "./hooks/useFeaturePipeline";
+export { FEATURE_PLUGIN_PRIORITY } from "./features/priorities";
+export { useFilteringFeaturePlugin } from "./features/filtering/useFilteringFeaturePlugin";
+export { useSortingFeaturePlugin } from "./features/sorting/useSortingFeaturePlugin";
+export { useRowReorderFeaturePlugin } from "./features/reorder/useRowReorderFeaturePlugin";
+export { usePaginationFeaturePlugin } from "./features/pagination/usePaginationFeaturePlugin";
 export { useRulesPlugin } from "./plugins/rulesPlugin";
 export { useAuditPlugin } from "./plugins/auditPlugin";
 export { useWorkflowPlugin } from "./plugins/workflowPlugin";

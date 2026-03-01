@@ -1,23 +1,55 @@
 import type React from "react";
-import type { Column } from "../components/advancedTable";
+import type { AdvancedTableProps, Column } from "../components/advancedTable";
+
+export type CoreRow<T> = {
+  id: string | number;
+  original: T;
+  meta: Record<string, unknown>;
+};
+
+export type ViewRow<T> = {
+  id: string | number;
+  original: T;
+  depth?: number;
+  visible: boolean;
+  meta: Record<string, unknown>;
+};
+
+export type GridApi<T> = {
+  getRowId: (row: T, index: number) => string | number;
+  getValue: (row: T, columnKey: string) => unknown;
+  updateCell: (
+    rowId: string | number,
+    columnKey: string,
+    nextValue: unknown,
+    source?: string,
+  ) => { previousRow: T; nextRow: T } | null;
+};
+
+export type GridContext<T> = {
+  columns: Column<T>[];
+  options: AdvancedTableProps<T>;
+  api: GridApi<T>;
+};
 
 export type CellRenderContext<T> = {
   row: T;
   rowId: string;
+  rowMeta: Record<string, unknown>;
   column: Column<T>;
   columnKey: string;
-  value: any;
-  rawValue: any;
+  value: unknown;
+  rawValue: unknown;
   isEditable: boolean;
   isEditing: boolean;
   theme: "light" | "dark";
   updateCell: (
     rowId: string,
     columnKey: string,
-    nextValue: any,
+    nextValue: unknown,
     source?: string,
   ) => { previousRow: T; nextRow: T } | null;
-  getValue: (row: T, columnKey: string) => any;
+  getValue: (row: T, columnKey: string) => unknown;
 };
 
 export type CellRenderResult = {
@@ -34,13 +66,25 @@ export type CellRenderResult = {
 export type DataChangeContext<T> = {
   rowId: string;
   columnKey: string;
-  oldValue: any;
-  newValue: any;
+  oldValue: unknown;
+  newValue: unknown;
   row: T;
   previousRow: T;
   source?: string;
 };
 
+export type FeaturePlugin<T> = {
+  name: string;
+  priority?: number;
+  setup?: (ctx: GridContext<T>) => void;
+  transformRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => CoreRow<T>[];
+  finalizeRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => ViewRow<T>[];
+  onCellRender?: (ctx: CellRenderContext<T>) => CellRenderResult | void;
+  onDataChange?: (ctx: DataChangeContext<T>) => void;
+  getPublicApi?: () => Record<string, unknown>;
+};
+
+// Backward-compatible legacy plugin contract.
 export type GridPluginHooks<T> = {
   onCellRender?: (ctx: CellRenderContext<T>) => CellRenderResult | void;
   onDataChange?: (ctx: DataChangeContext<T>) => void;
@@ -48,8 +92,10 @@ export type GridPluginHooks<T> = {
   renderBelow?: () => React.ReactNode;
 };
 
-export type GridPlugin<T> = {
+export type LegacyGridPlugin<T> = {
   name: string;
   hooks?: GridPluginHooks<T>;
-  api?: Record<string, any>;
+  api?: Record<string, unknown>;
 };
+
+export type GridPlugin<T> = FeaturePlugin<T> | LegacyGridPlugin<T>;

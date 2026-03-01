@@ -27,10 +27,33 @@ import { Input } from "./input";
 import { createPortal } from "react-dom";
 import RowsPerPageDropdown from "./rowsPerPage";
 import { DarkLightModeSwitch } from "./darkLightModeSwitch";
+import { useFeaturePipeline, sortFeaturePlugins } from "../hooks/useFeaturePipeline";
+import {
+  useFilteringFeaturePlugin,
+  type ColumnFilters,
+} from "../features/filtering/useFilteringFeaturePlugin";
+import {
+  useSortingFeaturePlugin,
+  type SortConfig,
+} from "../features/sorting/useSortingFeaturePlugin";
+import { usePaginationFeaturePlugin } from "../features/pagination/usePaginationFeaturePlugin";
+import {
+  useRowReorderFeaturePlugin,
+  type RowReorderPluginApi,
+} from "../features/reorder/useRowReorderFeaturePlugin";
+import type { WorkflowPluginApi } from "../features/workflow/useWorkflowFeaturePlugin";
 import type { Rule } from "../hooks/useGridRules";
 import type { AuditLog, AuditConfig } from "../hooks/useAuditTrail";
 import type { WorkflowConfig } from "../hooks/useWorkflow";
-import type { GridPlugin, CellRenderContext } from "../plugins/types";
+import type {
+  FeaturePlugin,
+  GridPlugin,
+  CellRenderContext,
+  DataChangeContext,
+  CellRenderResult,
+  GridApi,
+} from "../plugins/types";
+import { adaptLegacyPlugin, isLegacyGridPlugin } from "../plugins/legacyAdapter";
 import { useRulesPlugin } from "../plugins/rulesPlugin";
 import { useAuditPlugin } from "../plugins/auditPlugin";
 import { useWorkflowPlugin } from "../plugins/workflowPlugin";
@@ -46,13 +69,13 @@ export type Column<T> = {
   minWidth?: number;
   maxWidth?: number;
   align?: "left" | "center" | "right";
-  render?: (value: any, row: T) => React.ReactNode;
+  render?: (value: unknown, row: T) => React.ReactNode;
 };
 
 export type RGGridHandle = {
   getAuditLogs?: () => AuditLog[];
   clearAuditLogs?: () => void;
-  getPlugin?: (name: string) => Record<string, any> | undefined;
+  getPlugin?: (name: string) => Record<string, unknown> | undefined;
 };
 
 export type AdvancedTableProps<T> = {
@@ -78,7 +101,7 @@ export type AdvancedTableProps<T> = {
   pagination?: boolean;
   searchRightSideElement?: ReactElement;
   loading?: boolean;
-  handleRowClicked?: (row: T, index: number, router: any) => void;
+  handleRowClicked?: (row: T, index: number, router: unknown) => void;
   storageKey?: string; // Optional custom storage key for rows per page
   /** Show or hide the built-in light/dark mode toggle. Defaults to true.
    *  Set to false when you control the theme externally via a wrapper:
@@ -89,26 +112,29 @@ export type AdvancedTableProps<T> = {
 const DEFAULT_STORAGE_KEY = "table_rows_per_page";
 
 // Helper: Get nested value safely
-const getValue = (obj: any, key: string): any => {
+const getValue = (obj: unknown, key: string): unknown => {
   if (!obj || !key) return undefined;
-  return key.split(".").reduce((acc, part) => {
+  return key.split(".").reduce<unknown>((acc, part) => {
     if (acc && typeof acc === "object" && part in acc) {
-      return acc[part];
+      return (acc as Record<string, unknown>)[part];
     }
     return undefined;
   }, obj);
 };
 
-const setValue = (obj: any, key: string, value: any): any => {
+const setValue = (obj: unknown, key: string, value: unknown): unknown => {
   if (!obj || !key || typeof obj !== "object") return obj;
   const parts = key.split(".");
-  const root = Array.isArray(obj) ? [...obj] : { ...obj };
-  let cursor: any = root;
-  let source: any = obj;
+  const root = Array.isArray(obj)
+    ? [...obj]
+    : { ...(obj as Record<string, unknown>) };
+  let cursor = root as Record<string, unknown>;
+  let source: Record<string, unknown> | undefined =
+    obj as Record<string, unknown>;
 
   for (let i = 0; i < parts.length - 1; i += 1) {
     const part = parts[i];
-    const sourceValue = source?.[part];
+    const sourceValue: unknown = source?.[part];
     const nextBranch =
       sourceValue && typeof sourceValue === "object"
         ? Array.isArray(sourceValue)
@@ -116,15 +142,18 @@ const setValue = (obj: any, key: string, value: any): any => {
           : { ...sourceValue }
         : {};
     cursor[part] = nextBranch;
-    cursor = nextBranch;
-    source = sourceValue;
+    cursor = nextBranch as Record<string, unknown>;
+    source =
+      sourceValue && typeof sourceValue === "object"
+        ? (sourceValue as Record<string, unknown>)
+        : undefined;
   }
 
   cursor[parts[parts.length - 1]] = value;
   return root;
 };
 
-const coerceValue = (raw: string, previous: any) => {
+const coerceValue = (raw: string, previous: unknown): unknown => {
   if (typeof previous === "number") {
     const parsed = Number(raw);
     return Number.isNaN(parsed) ? raw : parsed;
@@ -183,14 +212,6 @@ const resolveWorkflowTone = (value: string): WorkflowTone => {
   return "neutral";
 };
 
-// Helper: Flatten object for searching
-const flattenRow = (row: any): string =>
-  Object.entries(row)
-    .map(([_, v]) =>
-      typeof v === "object" && v !== null ? flattenRow(v) : String(v || ""),
-    )
-    .join(" ");
-
 // Helper: Get rows per page from localStorage (SSR-safe)
 const getStoredRowsPerPage = (
   storageKey: string,
@@ -222,8 +243,11 @@ const getUrlParams = () => {
   };
 };
 
-function AdvancedTableInner<T extends Record<string, any>>(
-  {
+function AdvancedTableInner<T extends Record<string, unknown>>(
+  props: AdvancedTableProps<T>,
+  ref: React.Ref<RGGridHandle>,
+) {
+  const {
     data = [],
     columns = [],
     theme: themeProp,
@@ -249,9 +273,8 @@ function AdvancedTableInner<T extends Record<string, any>>(
     handleRowClicked,
     storageKey = DEFAULT_STORAGE_KEY,
     showThemeSwitch = true,
-  }: AdvancedTableProps<T>,
-  ref: React.Ref<RGGridHandle>,
-) {
+  } = props;
+
   // Theme — SSR-safe: start with light, hydrate after first client paint.
   //
   // When showThemeSwitch={true}  → per-instance local state; applies rg-theme-{theme}
@@ -305,10 +328,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
       ? `${maxBodyHeight}px`
       : maxBodyHeight || "min(720px, calc(100svh - 220px))";
 
-  const [sortConfig, setSortConfig] = useState<{
-    key: string;
-    direction: "asc" | "desc";
-  }>({
+  const [sortConfig, setSortConfig] = useState<SortConfig>({
     key: "",
     direction: "asc",
   });
@@ -343,9 +363,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
   const [editingValue, setEditingValue] = useState("");
   const editInputRef = useRef<HTMLInputElement>(null);
 
-  const [activeFilters, setActiveFilters] = useState<Record<string, string[]>>(
-    {},
-  );
+  const [activeFilters, setActiveFilters] = useState<ColumnFilters>({});
   const [openFilterCol, setOpenFilterCol] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const [popoverPosition, setPopoverPosition] = useState<{
@@ -355,6 +373,14 @@ function AdvancedTableInner<T extends Record<string, any>>(
     top: 0,
     left: 0,
   });
+  const [workflowPopover, setWorkflowPopover] = useState<{
+    rowId: string;
+    columnKey: string;
+    currentState: string;
+    options: string[];
+    top: number;
+    left: number;
+  } | null>(null);
 
   const storedRowsPerPageRef = useRef<number | "all">(defaultPageSize);
 
@@ -380,16 +406,6 @@ function AdvancedTableInner<T extends Record<string, any>>(
     };
     requestAnimationFrame(focusInput);
   }, [editingCell]);
-
-  const rowObjectIndexMap = useMemo(() => {
-    const map = new WeakMap<object, number>();
-    tableData.forEach((row, idx) => {
-      if (row && typeof row === "object") {
-        map.set(row as object, idx);
-      }
-    });
-    return map;
-  }, [tableData]);
 
   const captureRowPositions = () => {
     const positions = new Map<string, number>();
@@ -440,7 +456,9 @@ function AdvancedTableInner<T extends Record<string, any>>(
       }
 
       if (row && typeof row === "object") {
-        const candidate = (row as any)?.id ?? (row as any)?.key;
+        const candidate =
+          (row as Record<string, unknown>).id ??
+          (row as Record<string, unknown>).key;
         if (candidate !== undefined && candidate !== null) {
           return String(candidate);
         }
@@ -624,138 +642,104 @@ function AdvancedTableInner<T extends Record<string, any>>(
     }
     setSortConfig({ key: colKey, direction: "asc" });
   };
-
-  const sortedData = sortConfig.key
-    ? [...tableData].sort((a, b) => {
-        const valA = getValue(a, sortConfig.key) ?? "";
-        const valB = getValue(b, sortConfig.key) ?? "";
-        return (
-          String(valA).localeCompare(String(valB), undefined, {
-            numeric: true,
-          }) * (sortConfig.direction === "asc" ? 1 : -1)
-        );
-      })
-    : [...tableData];
-
-  // Filtering
-  const filteredData = sortedData.filter((row) =>
-    Object.keys(activeFilters).every((filterKey) => {
-      const selectedValues = activeFilters[filterKey];
-      if (!selectedValues?.length) return true;
-
-      const rowValue = getValue(row, filterKey);
-
-      if (Array.isArray(rowValue)) {
-        return rowValue.some((item) =>
-          selectedValues.includes(item?.name || item),
-        );
-      }
-      return selectedValues.includes(String(rowValue));
-    }),
-  );
-
-  // Searching
-  const searchedData = filteredData.filter((row) =>
-    flattenRow(row).toLowerCase().includes(searchTerm.toLowerCase()),
-  );
-
-  // Pagination bounds
-  useEffect(() => {
-    if (rowsPerPage === "all" || loading || searchedData.length === 0) return;
-
-    const maxPage = Math.ceil(searchedData.length / rowsPerPage) || 1;
-    if (currentPage > maxPage) {
-      isUserAction.current = false; // Not a user action
-      setCurrentPage(maxPage);
-    }
-  }, [searchedData, rowsPerPage, currentPage, loading]);
-
-  const startIndex =
-    (currentPage - 1) *
-    (rowsPerPage === "all" ? searchedData.length : rowsPerPage);
-  const effectiveRowsPerPage =
-    rowsPerPage === "all" ? searchedData.length : rowsPerPage;
-
-  const paginatedData = pagination
-    ? searchedData.slice(startIndex, startIndex + effectiveRowsPerPage)
-    : searchedData;
-
-  const resolveRuleRowId = useCallback(
-    (row: T, index: number) => {
-      const mappedIndex =
-        row && typeof row === "object"
-          ? rowObjectIndexMap.get(row as object)
-          : undefined;
-      const fallbackIndex = mappedIndex ?? startIndex + index;
-      return resolveRowId(row, fallbackIndex);
-    },
-    [resolveRowId, rowObjectIndexMap, startIndex],
-  );
-
-  const rulesPlugin = useRulesPlugin<T>({
-    data: paginatedData,
-    rules,
-    getRowId: resolveRuleRowId,
+  const filteringPlugin = useFilteringFeaturePlugin<T>({
+    columnFilters: activeFilters as ColumnFilters,
+    globalFilter: searchTerm,
     getValue,
-    theme,
-    scrollContainer,
   });
-  const auditPlugin = useAuditPlugin<T>({
-    audit,
-    onAuditLog,
-    onAuditLogsChange,
-    showRecentEdits,
+  const sortingPlugin = useSortingFeaturePlugin<T>({
+    sortConfig,
+    enabled: sortable,
+    getValue,
+  });
+  const rowReorderPlugin = useRowReorderFeaturePlugin<T>();
+  const paginationPlugin = usePaginationFeaturePlugin<T>({
+    enabled: pagination,
+    currentPage,
+    pageSize: rowsPerPage,
+  });
+  const rulesPlugin = useRulesPlugin<T>({
+    data: tableData,
+    rules,
+    getRowId: resolveRowId,
+    getValue,
   });
   const workflowPlugin = useWorkflowPlugin<T>({
     workflow,
     onStateChange,
     getValue,
-    theme,
-    scrollContainer,
+  });
+  const auditPlugin = useAuditPlugin<T>({
+    audit,
+    onAuditLog,
+    onAuditLogsChange,
   });
 
-  const builtInPlugins = useMemo(
-    () => [rulesPlugin, auditPlugin, workflowPlugin],
-    [rulesPlugin, auditPlugin, workflowPlugin],
+  const builtInPlugins = useMemo<FeaturePlugin<T>[]>(
+    () => [
+      filteringPlugin,
+      sortingPlugin,
+      rowReorderPlugin,
+      paginationPlugin,
+      rulesPlugin,
+      workflowPlugin,
+      auditPlugin,
+    ],
+    [
+      filteringPlugin,
+      sortingPlugin,
+      rowReorderPlugin,
+      paginationPlugin,
+      rulesPlugin,
+      workflowPlugin,
+      auditPlugin,
+    ],
   );
+
   const extraPlugins = useMemo(
     () => (Array.isArray(plugins) ? plugins : []),
     [plugins],
   );
-  const allPlugins = useMemo(
-    () => [...builtInPlugins, ...extraPlugins].filter(Boolean),
-    [builtInPlugins, extraPlugins],
+
+  const legacyPlugins = useMemo(
+    () => extraPlugins.filter(isLegacyGridPlugin),
+    [extraPlugins],
   );
-  const pluginHooks = useMemo(
+
+  const normalizedPlugins = useMemo<FeaturePlugin<T>[]>(
+    () => [
+      ...builtInPlugins,
+      ...extraPlugins
+        .filter((plugin): plugin is FeaturePlugin<T> => !isLegacyGridPlugin(plugin)),
+      ...legacyPlugins.map(adaptLegacyPlugin),
+    ],
+    [builtInPlugins, extraPlugins, legacyPlugins],
+  );
+
+  const orderedPlugins = useMemo(
+    () => sortFeaturePlugins(normalizedPlugins),
+    [normalizedPlugins],
+  );
+
+  const onDataChangeHandlers = useMemo(
     () =>
-      allPlugins.map((plugin) => plugin.hooks).filter(Boolean) as Array<
-        NonNullable<GridPlugin<T>["hooks"]>
-      >,
-    [allPlugins],
-  );
-  const pluginApiMap = useMemo(() => {
-    const map: Record<string, Record<string, any>> = {};
-    allPlugins.forEach((plugin) => {
-      if (plugin.api) {
-        map[plugin.name] = plugin.api;
-      }
-    });
-    return map;
-  }, [allPlugins]);
-  const pluginOverlays = useMemo(
-    () => allPlugins.map((plugin) => plugin.hooks?.renderOverlay?.()),
-    [allPlugins],
-  );
-  const pluginBelow = useMemo(
-    () => allPlugins.map((plugin) => plugin.hooks?.renderBelow?.()),
-    [allPlugins],
+      orderedPlugins
+        .map((plugin) => plugin.onDataChange)
+        .filter(Boolean) as Array<(ctx: DataChangeContext<T>) => void>,
+    [orderedPlugins],
   );
 
   const updateCell = useCallback(
-    (rowId: string, columnKey: string, nextValue: any, source?: string) => {
+    (
+      rowId: string | number,
+      columnKey: string,
+      nextValue: unknown,
+      source?: string,
+    ) => {
+      const targetRowId = String(rowId);
       const current = tableDataRef.current;
       const rowIndex = current.findIndex(
-        (row, idx) => resolveRowId(row, idx) === rowId,
+        (row, idx) => resolveRowId(row, idx) === targetRowId,
       );
       if (rowIndex === -1) return null;
 
@@ -763,15 +747,15 @@ function AdvancedTableInner<T extends Record<string, any>>(
       const oldValue = getValue(previousRow, columnKey);
       if (Object.is(oldValue, nextValue)) return null;
 
-      const nextRow = setValue(previousRow, columnKey, nextValue);
+      const nextRow = setValue(previousRow, columnKey, nextValue) as T;
 
       setTableData((prev) =>
         prev.map((row, idx) => (idx === rowIndex ? nextRow : row)),
       );
 
-      pluginHooks.forEach((hooks) => {
-        hooks.onDataChange?.({
-          rowId,
+      onDataChangeHandlers.forEach((handler) => {
+        handler({
+          rowId: targetRowId,
           columnKey,
           oldValue,
           newValue: nextValue,
@@ -783,17 +767,116 @@ function AdvancedTableInner<T extends Record<string, any>>(
 
       return { previousRow, nextRow };
     },
-    [getValue, resolveRowId, pluginHooks],
+    [getValue, onDataChangeHandlers, resolveRowId],
   );
+
+  const gridApi = useMemo<GridApi<T>>(
+    () => ({
+      getRowId: resolveRowId,
+      getValue,
+      updateCell,
+    }),
+    [getValue, resolveRowId, updateCell],
+  );
+
+  const { rows: viewRows, pluginApis: pluginApiMap } = useFeaturePipeline<T>({
+    data: tableData,
+    columns: orderedColumns,
+    plugins: orderedPlugins,
+    options: props,
+    api: gridApi,
+  });
+
+  const rowReorderApi = pluginApiMap.rowReorder as
+    | RowReorderPluginApi
+    | undefined;
+  const workflowApi = pluginApiMap.workflow as WorkflowPluginApi<T> | undefined;
+  const workflowColumnKey = workflowApi?.columnKey ?? null;
+
+  const paginationSnapshot = (
+    pluginApiMap.pagination as
+      | {
+          getSnapshot?: () => {
+            totalRows: number;
+            currentPage: number;
+            pageSize: number | "all";
+            pageCount: number;
+            startIndex: number;
+            endIndex: number;
+          };
+        }
+      | undefined
+  )?.getSnapshot?.();
+
+  const totalRowCount =
+    paginationSnapshot?.totalRows ??
+    (pluginApiMap.filtering as { getFilteredCount?: () => number } | undefined)
+      ?.getFilteredCount?.() ??
+    tableData.length;
+  const startIndex = paginationSnapshot?.startIndex ?? (totalRowCount > 0 ? 0 : -1);
+  const endIndex =
+    paginationSnapshot?.endIndex ??
+    (viewRows.length > 0 && startIndex >= 0 ? startIndex + viewRows.length - 1 : -1);
+  const pageCount =
+    rowsPerPage === "all"
+      ? totalRowCount > 0
+        ? 1
+        : 0
+      : Math.ceil(totalRowCount / rowsPerPage) || 1;
+  const currentPageDisplay = paginationSnapshot?.currentPage ?? currentPage;
+  const effectiveRowsPerPage =
+    rowsPerPage === "all" ? Math.max(totalRowCount, 1) : rowsPerPage;
+
+  useEffect(() => {
+    if (!pagination || rowsPerPage === "all" || loading || totalRowCount === 0) {
+      return;
+    }
+
+    const maxPage = Math.ceil(totalRowCount / rowsPerPage) || 1;
+    if (currentPage > maxPage) {
+      isUserAction.current = false;
+      setCurrentPage(maxPage);
+    }
+  }, [currentPage, loading, pagination, rowsPerPage, totalRowCount]);
+
+  const pluginOverlays = useMemo(
+    () => legacyPlugins.map((plugin) => plugin.hooks?.renderOverlay?.()),
+    [legacyPlugins],
+  );
+  const pluginBelow = useMemo(
+    () => legacyPlugins.map((plugin) => plugin.hooks?.renderBelow?.()),
+    [legacyPlugins],
+  );
+  const recentAuditLogs = useMemo(() => {
+    if (!showRecentEdits) return [];
+    const auditApi = pluginApiMap.audit as
+      | { getRecentLogs?: (limit?: number) => AuditLog[] }
+      | undefined;
+    return auditApi?.getRecentLogs?.(5) ?? [];
+  }, [pluginApiMap.audit, showRecentEdits]);
 
   useImperativeHandle(
     ref,
     () => ({
-      getAuditLogs: pluginApiMap.audit?.getAuditLogs,
-      clearAuditLogs: pluginApiMap.audit?.clearAuditLogs,
+      getAuditLogs: (
+        pluginApiMap.audit as { getAuditLogs?: () => AuditLog[] } | undefined
+      )?.getAuditLogs,
+      clearAuditLogs: (
+        pluginApiMap.audit as { clearAuditLogs?: () => void } | undefined
+      )?.clearAuditLogs,
       getPlugin: (name: string) => pluginApiMap[name],
     }),
     [pluginApiMap],
+  );
+
+  const onCellRenderHooks = useMemo(
+    () =>
+      orderedPlugins
+        .map((plugin) => plugin.onCellRender)
+        .filter(Boolean) as Array<
+        (ctx: CellRenderContext<T>) => CellRenderResult | void
+      >,
+    [orderedPlugins],
   );
 
   const mergeHandlers = useCallback(
@@ -828,8 +911,8 @@ function AdvancedTableInner<T extends Record<string, any>>(
         inner,
       ) => inner();
 
-      pluginHooks.forEach((hooks) => {
-        const result = hooks.onCellRender?.(ctx);
+      onCellRenderHooks.forEach((hook) => {
+        const result = hook(ctx);
         if (!result) return;
         if (result.className) classNames.push(result.className);
         if (result.dataAttrs) {
@@ -858,7 +941,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
         render: renderFn,
       };
     },
-    [pluginHooks, mergeHandlers],
+    [mergeHandlers, onCellRenderHooks],
   );
 
   // Resize column
@@ -1050,28 +1133,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
     lastReorderTargetRef.current = rowId;
 
     flipPositionsRef.current = captureRowPositions();
-    setTableData((prev) => {
-      const idToIndex = new Map<string, number>();
-      prev.forEach((row, idx) => {
-        idToIndex.set(resolveRowId(row, idx), idx);
-      });
-
-      const fromIndex = idToIndex.get(sourceRowId);
-      const toIndex = idToIndex.get(rowId);
-
-      if (
-        fromIndex === undefined ||
-        toIndex === undefined ||
-        fromIndex === toIndex
-      ) {
-        return prev;
-      }
-
-      const next = [...prev];
-      const [moved] = next.splice(fromIndex, 1);
-      next.splice(toIndex, 0, moved);
-      return next;
-    });
+    rowReorderApi?.moveRow(sourceRowId, rowId);
   };
 
   const handleRowDrop = (e: React.DragEvent, targetRowId: string) => {
@@ -1090,29 +1152,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
 
     const sourceRowId = draggedRowId.current;
     flipPositionsRef.current = captureRowPositions();
-
-    setTableData((prev) => {
-      const idToIndex = new Map<string, number>();
-      prev.forEach((row, idx) => {
-        idToIndex.set(resolveRowId(row, idx), idx);
-      });
-
-      const fromIndex = idToIndex.get(sourceRowId);
-      const toIndex = idToIndex.get(targetRowId);
-
-      if (
-        fromIndex === undefined ||
-        toIndex === undefined ||
-        fromIndex === toIndex
-      ) {
-        return prev;
-      }
-
-      const next = [...prev];
-      const [moved] = next.splice(fromIndex, 1);
-      next.splice(toIndex, 0, moved);
-      return next;
-    });
+    rowReorderApi?.moveRow(sourceRowId, targetRowId);
 
     cleanupRowDrag();
   };
@@ -1121,7 +1161,57 @@ function AdvancedTableInner<T extends Record<string, any>>(
     cleanupRowDrag();
   };
 
-  const beginCellEdit = (rowId: string, columnKey: string, value: any) => {
+  const closeWorkflowPopover = useCallback(() => {
+    setWorkflowPopover(null);
+  }, []);
+
+  const openWorkflowPopover = useCallback(
+    (
+      event: React.MouseEvent<HTMLElement>,
+      rowId: string,
+      columnKey: string,
+      row: T,
+    ) => {
+      if (!workflowApi || !workflowColumnKey) return;
+      if (columnKey !== workflowColumnKey) return;
+
+      const currentState = workflowApi.getState(row);
+      const options = workflowApi.getAllowedTransitions(currentState);
+      if (!workflowApi.allowTransitions || options.length === 0 || !currentState) {
+        return;
+      }
+
+      const rect = event.currentTarget.getBoundingClientRect();
+      const viewportWidth =
+        typeof window !== "undefined" ? window.innerWidth : rect.right + 16;
+      const popoverWidth = 220;
+      const gutter = 12;
+      const rawLeft = rect.left + window.scrollX;
+      const maxLeft = window.scrollX + viewportWidth - popoverWidth - gutter;
+      const clampedLeft = Math.max(gutter, Math.min(rawLeft, maxLeft));
+
+      setWorkflowPopover((prev) => {
+        if (
+          prev &&
+          prev.rowId === rowId &&
+          prev.columnKey === columnKey
+        ) {
+          return null;
+        }
+        return {
+          rowId,
+          columnKey,
+          currentState,
+          options,
+          top: rect.bottom + window.scrollY + 8,
+          left: clampedLeft,
+        };
+      });
+    },
+    [workflowApi, workflowColumnKey],
+  );
+
+  const beginCellEdit = (rowId: string, columnKey: string, value: unknown) => {
     setEditingCell({ rowId, column: columnKey });
     setEditingValue(value === null || value === undefined ? "" : String(value));
   };
@@ -1204,6 +1294,39 @@ function AdvancedTableInner<T extends Record<string, any>>(
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  useEffect(() => {
+    if (!workflowPopover) return;
+    const handleViewportChange = () => closeWorkflowPopover();
+
+    if (scrollContainer) {
+      scrollContainer.addEventListener("scroll", handleViewportChange, {
+        passive: true,
+      });
+    }
+    window.addEventListener("scroll", handleViewportChange, { passive: true });
+    window.addEventListener("resize", handleViewportChange);
+
+    return () => {
+      if (scrollContainer) {
+        scrollContainer.removeEventListener("scroll", handleViewportChange);
+      }
+      window.removeEventListener("scroll", handleViewportChange);
+      window.removeEventListener("resize", handleViewportChange);
+    };
+  }, [closeWorkflowPopover, scrollContainer, workflowPopover]);
+
+  useEffect(() => {
+    if (!workflowPopover) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest(".rg-workflow-popover")) return;
+      closeWorkflowPopover();
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [closeWorkflowPopover, workflowPopover]);
 
   // Add global drop handler to catch drops outside table
   useEffect(() => {
@@ -1548,17 +1671,10 @@ function AdvancedTableInner<T extends Record<string, any>>(
                         ))}
                       </tr>
                     ))
-                  ) : paginatedData.length > 0 ? (
-                    paginatedData.map((row, rowIndex) => {
-                      const absoluteRowIndex = startIndex + rowIndex;
-                      const rowId =
-                        row && typeof row === "object"
-                          ? resolveRowId(
-                              row,
-                              rowObjectIndexMap.get(row as object) ??
-                                absoluteRowIndex,
-                            )
-                          : resolveRowId(row, absoluteRowIndex);
+                  ) : viewRows.length > 0 ? (
+                    viewRows.map((viewRow, rowIndex) => {
+                      const row = viewRow.original;
+                      const rowId = String(viewRow.id);
                       const isRowDragOver = dragOverRowId === rowId;
                       const isRowDraggingActive = draggingRowId === rowId;
                       return (
@@ -1659,6 +1775,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
                             const pluginResult = applyCellPlugins({
                               row,
                               rowId,
+                              rowMeta: viewRow.meta,
                               column: col,
                               columnKey,
                               value,
@@ -1727,14 +1844,94 @@ function AdvancedTableInner<T extends Record<string, any>>(
                                 ) : (
                                   (() => {
                                     try {
-                                      const baseRender = () =>
-                                        col.render
-                                          ? col.render(value, row)
-                                          : value;
+                                      const baseRender = (): React.ReactNode => {
+                                        const isWorkflowCell =
+                                          workflowApi &&
+                                          workflowColumnKey === columnKey;
+                                        if (isWorkflowCell) {
+                                          const currentState =
+                                            workflowApi.getState(row);
+                                          const transitions =
+                                            workflowApi.getAllowedTransitions(
+                                              currentState,
+                                            );
+                                          const canEditState =
+                                            workflowApi.allowTransitions &&
+                                            Boolean(currentState) &&
+                                            transitions.length > 0;
+                                          const tone =
+                                            resolveWorkflowTone(currentState);
+                                          const label =
+                                            formatWorkflowState(currentState);
+
+                                          if (!canEditState) {
+                                            return (
+                                              <span
+                                                className="rg-status"
+                                                data-status={tone}
+                                              >
+                                                {label}
+                                              </span>
+                                            );
+                                          }
+
+                                          return (
+                                            <button
+                                              type="button"
+                                              className="rg-status rg-workflow-pill"
+                                              data-status={tone}
+                                              onClick={(event) => {
+                                                event.stopPropagation();
+                                                openWorkflowPopover(
+                                                  event,
+                                                  rowId,
+                                                  columnKey,
+                                                  row,
+                                                );
+                                              }}
+                                              onDoubleClick={(event) => {
+                                                event.stopPropagation();
+                                                openWorkflowPopover(
+                                                  event,
+                                                  rowId,
+                                                  columnKey,
+                                                  row,
+                                                );
+                                              }}
+                                              onMouseDown={(event) =>
+                                                event.stopPropagation()
+                                              }
+                                              aria-label="Edit workflow state"
+                                            >
+                                              <span>{label}</span>
+                                              <ChevronDown
+                                                size={12}
+                                                className="rg-workflow-caret"
+                                              />
+                                            </button>
+                                          );
+                                        }
+
+                                        if (col.render) {
+                                          return col.render(value, row);
+                                        }
+                                        if (
+                                          typeof value === "string" ||
+                                          typeof value === "number" ||
+                                          typeof value === "boolean"
+                                        ) {
+                                          return String(value);
+                                        }
+                                        return value === null || value === undefined
+                                          ? "-"
+                                          : String(value);
+                                      };
                                       return pluginResult.render(baseRender);
                                     } catch (e) {
                                       console.error("Render error:", e);
-                                      return value || "-";
+                                      return value === null || value === undefined
+                                        ? "-"
+                                        : String(value);
                                     }
                                   })()
                                 )}
@@ -1784,7 +1981,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
                 </span>
                 <RowsPerPageDropdown
                   value={rowsPerPage}
-                  totalRows={searchedData.length}
+                  totalRows={totalRowCount}
                   storageKey={storageKey}
                   onChange={(val) => {
                     isUserAction.current = true;
@@ -1794,47 +1991,42 @@ function AdvancedTableInner<T extends Record<string, any>>(
                 />
               </div>
               <div className="text-[11px] sm:text-xs text-grey-300 font-medium tabular-nums">
-                {searchedData.length > 0
+                {totalRowCount > 0
                   ? rowsPerPage === "all"
-                    ? `All ${searchedData.length} results`
-                    : `${(currentPage - 1) * rowsPerPage + 1}–${Math.min(
-                        currentPage * rowsPerPage,
-                        searchedData.length,
-                      )} of ${searchedData.length}`
+                    ? `All ${totalRowCount} results`
+                    : `${startIndex + 1}–${Math.max(endIndex + 1, 0)} of ${totalRowCount}`
                   : "0 results"}
               </div>
               {rowsPerPage !== "all" && (
                 <div className="flex items-center gap-1">
                   <PrimaryButton
-                    disabled={currentPage === 1}
+                    disabled={currentPageDisplay <= 1}
                     onClick={() => handlePageChange(1)}
                     className="!px-2 !py-1.5"
                     icon={<ChevronsLeft size={15} />}
                     text=""
                   />
                   <PrimaryButton
-                    disabled={currentPage === 1}
+                    disabled={currentPageDisplay <= 1}
                     onClick={() => handlePageChange((p) => p - 1)}
                     className="!px-2 !py-1.5"
                     icon={<ChevronLeft size={15} />}
                     text=""
                   />
                   <span className="text-[11px] sm:text-xs text-dark-200 font-medium px-2 tabular-nums">
-                    {currentPage} /{" "}
-                    {Math.ceil(searchedData.length / rowsPerPage) || 1}
+                    {currentPageDisplay} / {pageCount}
                   </span>
                   <PrimaryButton
-                    disabled={currentPage * rowsPerPage >= searchedData.length}
+                    disabled={currentPageDisplay >= pageCount}
                     onClick={() => handlePageChange((p) => p + 1)}
                     className="!px-2 !py-1.5"
                     icon={<ChevronRight size={15} />}
                     text=""
                   />
                   <PrimaryButton
-                    disabled={currentPage * rowsPerPage >= searchedData.length}
+                    disabled={currentPageDisplay >= pageCount}
                     onClick={() => {
-                      const maxPage =
-                        Math.ceil(searchedData.length / rowsPerPage) || 1;
+                      const maxPage = pageCount || 1;
                       handlePageChange(maxPage);
                     }}
                     className="!px-2 !py-1.5"
@@ -1850,6 +2042,35 @@ function AdvancedTableInner<T extends Record<string, any>>(
           node ? (
             <React.Fragment key={`rg-below-${index}`}>{node}</React.Fragment>
           ) : null,
+        )}
+        {showRecentEdits && (audit?.enabled ?? false) && (
+          <div className="mt-4 rounded-xl border border-grey-100 bg-white-200 p-4">
+            <div className="text-xs font-semibold text-grey-300 uppercase tracking-wider">
+              Recent edits
+            </div>
+            {recentAuditLogs.length === 0 ? (
+              <p className="text-xs text-grey-300 mt-2">
+                No edits yet. Double-click an editable cell to record a change.
+              </p>
+            ) : (
+              <div className="mt-2 space-y-2">
+                {recentAuditLogs.map((log, index) => (
+                  <div
+                    key={`${log.rowId}-${log.column}-${log.timestamp}-${index}`}
+                    className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs text-grey-300"
+                  >
+                    <span className="text-dark-200">
+                      {log.user ?? "unknown"} edited {log.column} on #
+                      {log.rowId}
+                    </span>
+                    <span className="text-grey-200">
+                      {String(log.oldValue)} → {String(log.newValue)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
         {/* Filter Popover — rendered via portal; wrapped in .rg-grid to keep scoped styles */}
         {openFilterCol &&
@@ -1911,6 +2132,60 @@ function AdvancedTableInner<T extends Record<string, any>>(
             </div>,
             document.body,
           )}
+        {workflowPopover &&
+          workflowApi &&
+          createPortal(
+            <div className={`rg-grid rg-theme-${theme}`}>
+              <div
+                className="rg-workflow-popover"
+                style={{
+                  top: `${workflowPopover.top}px`,
+                  left: `${workflowPopover.left}px`,
+                }}
+                onMouseDown={(event) => event.stopPropagation()}
+              >
+                <div className="rg-workflow-popover-header">Workflow</div>
+                <div className="rg-workflow-popover-current">
+                  <span
+                    className="rg-status"
+                    data-status={resolveWorkflowTone(workflowPopover.currentState)}
+                  >
+                    {formatWorkflowState(workflowPopover.currentState)}
+                  </span>
+                </div>
+                <div className="rg-workflow-popover-label">Move to</div>
+                <div className="space-y-1">
+                  {workflowPopover.options.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      className="rg-workflow-option"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (
+                          !workflowApi.canTransition(
+                            workflowPopover.currentState,
+                            option,
+                          )
+                        ) {
+                          return;
+                        }
+                        workflowApi.transitionRow(workflowPopover.rowId, option);
+                        closeWorkflowPopover();
+                      }}
+                    >
+                      <span>{formatWorkflowState(option)}</span>
+                      <span
+                        className="rg-workflow-dot"
+                        data-status={resolveWorkflowTone(option)}
+                      />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )}
         {pluginOverlays.map((node, index) =>
           node ? (
             <React.Fragment key={`rg-overlay-${index}`}>{node}</React.Fragment>
@@ -1922,7 +2197,7 @@ function AdvancedTableInner<T extends Record<string, any>>(
 }
 
 const AdvancedTable = React.forwardRef(AdvancedTableInner) as <
-  T extends Record<string, any>,
+  T extends Record<string, unknown>,
 >(
   props: AdvancedTableProps<T> & { ref?: React.Ref<RGGridHandle> },
 ) => JSX.Element;
