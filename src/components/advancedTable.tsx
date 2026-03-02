@@ -17,7 +17,6 @@ import {
   Tally1,
   ChevronsRight,
   ChevronsLeft,
-  Search,
   SearchX,
   GripVertical,
   ChevronDown,
@@ -1477,14 +1476,9 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-2 sm:gap-3 mt-4">
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full">
             <div className="relative flex-1 min-w-[200px] w-full sm:max-w-sm">
-              <Search
-                size={14}
-                aria-hidden
-                className="rg-search-icon absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10"
-              />
               <Input
                 placeholder="Search…"
-                className="rg-search-input pl-10 bg-white rounded-lg border border-grey-100 py-2 text-xs sm:text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400 dark:bg-slate-950 dark:border-slate-800 relative z-0"
+                className="bg-white rounded-lg border border-grey-100 py-2 text-xs sm:text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400 dark:bg-slate-950 dark:border-slate-800 relative z-0"
                 onChange={(e) => {
                   setSearchTerm(e.target.value);
                   isUserAction.current = true;

@@ -573,57 +573,6 @@
   font-weight: 400;
 }
 
-/* Protect package icons from host-app global SVG/path styles */
-.rg-grid [data-lucide] {
-  fill: none !important;
-  stroke: currentColor !important;
-  stroke-width: 2 !important;
-  stroke-linecap: round !important;
-  stroke-linejoin: round !important;
-  overflow: visible;
-}
-
-.rg-grid [data-lucide] path,
-.rg-grid [data-lucide] circle,
-.rg-grid [data-lucide] line,
-.rg-grid [data-lucide] polyline,
-.rg-grid [data-lucide] polygon,
-.rg-grid [data-lucide] rect,
-.rg-grid [data-lucide] ellipse {
-  fill: none !important;
-  stroke: currentColor !important;
-  stroke-width: inherit !important;
-  stroke-linecap: inherit !important;
-  stroke-linejoin: inherit !important;
-}
-
-/* Search icon color */
-.rg-grid .rg-search-icon {
-  width: 14px !important;
-  height: 14px !important;
-  display: block;
-  flex-shrink: 0;
-  color: var(--rg-icon-muted) !important;
-  stroke: currentColor !important;
-  fill: none !important;
-  stroke-width: 2 !important;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.rg-grid input.rg-search-input:not([type="checkbox"]):not([type="radio"]) {
-  -webkit-appearance: none;
-  appearance: none;
-  background-color: var(--rg-bg-input) !important;
-  border-color: var(--rg-border-strong) !important;
-  color: var(--rg-text-primary) !important;
-  font-size: var(--rg-font-size-body) !important;
-}
-
-.rg-grid input.rg-search-input::placeholder {
-  color: var(--rg-text-placeholder) !important;
-}
-
 /* ─────────────────────────────────────────────────────────
    8. ACTIVE FILTER CHIPS
    ───────────────────────────────────────────────────────── */
