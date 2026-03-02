@@ -76,21 +76,47 @@ type UseWorkflowOptions<T> = {
 };
 declare const useWorkflow: <T>(workflow?: WorkflowConfig<T>, options?: UseWorkflowOptions<T>) => WorkflowApi<T> | null;
 
-type CellRenderContext<T> = {
-    row: T;
-    rowId: string;
-    column: Column<T>;
-    columnKey: string;
-    value: any;
-    rawValue: any;
-    isEditable: boolean;
-    isEditing: boolean;
-    theme: "light" | "dark";
-    updateCell: (rowId: string, columnKey: string, nextValue: any, source?: string) => {
+type CoreRow<T> = {
+    id: string | number;
+    original: T;
+    meta: Record<string, unknown>;
+};
+type ViewRow<T> = {
+    id: string | number;
+    original: T;
+    depth?: number;
+    visible: boolean;
+    meta: Record<string, unknown>;
+};
+type GridApi<T> = {
+    getRowId: (row: T, index: number) => string | number;
+    getValue: (row: T, columnKey: string) => unknown;
+    updateCell: (rowId: string | number, columnKey: string, nextValue: unknown, source?: string) => {
         previousRow: T;
         nextRow: T;
     } | null;
-    getValue: (row: T, columnKey: string) => any;
+};
+type GridContext<T> = {
+    columns: Column<T>[];
+    options: AdvancedTableProps<T>;
+    api: GridApi<T>;
+};
+type CellRenderContext<T> = {
+    row: T;
+    rowId: string;
+    rowMeta: Record<string, unknown>;
+    column: Column<T>;
+    columnKey: string;
+    value: unknown;
+    rawValue: unknown;
+    isEditable: boolean;
+    isEditing: boolean;
+    theme: "light" | "dark";
+    updateCell: (rowId: string, columnKey: string, nextValue: unknown, source?: string) => {
+        previousRow: T;
+        nextRow: T;
+    } | null;
+    getValue: (row: T, columnKey: string) => unknown;
 };
 type CellRenderResult = {
     className?: string;
@@ -105,11 +131,21 @@ type CellRenderResult = {
 type DataChangeContext<T> = {
     rowId: string;
     columnKey: string;
-    oldValue: any;
-    newValue: any;
+    oldValue: unknown;
+    newValue: unknown;
     row: T;
     previousRow: T;
     source?: string;
+};
+type FeaturePlugin<T> = {
+    name: string;
+    priority?: number;
+    setup?: (ctx: GridContext<T>) => void;
+    transformRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => CoreRow<T>[];
+    finalizeRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => ViewRow<T>[];
+    onCellRender?: (ctx: CellRenderContext<T>) => CellRenderResult | void;
+    onDataChange?: (ctx: DataChangeContext<T>) => void;
+    getPublicApi?: () => Record<string, unknown>;
 };
 type GridPluginHooks<T> = {
     onCellRender?: (ctx: CellRenderContext<T>) => CellRenderResult | void;
@@ -117,11 +153,12 @@ type GridPluginHooks<T> = {
     renderOverlay?: () => React.ReactNode;
     renderBelow?: () => React.ReactNode;
 };
-type GridPlugin<T> = {
+type LegacyGridPlugin<T> = {
     name: string;
     hooks?: GridPluginHooks<T>;
-    api?: Record<string, any>;
+    api?: Record<string, unknown>;
 };
+type GridPlugin<T> = FeaturePlugin<T> | LegacyGridPlugin<T>;
 
 type Column<T> = {
     key: keyof T | string;
@@ -134,12 +171,12 @@ type Column<T> = {
     minWidth?: number;
     maxWidth?: number;
     align?: "left" | "center" | "right";
-    render?: (value: any, row: T) => React.ReactNode;
+    render?: (value: unknown, row: T) => React.ReactNode;
 };
 type RGGridHandle = {
     getAuditLogs?: () => AuditLog[];
     clearAuditLogs?: () => void;
-    getPlugin?: (name: string) => Record<string, any> | undefined;
+    getPlugin?: (name: string) => Record<string, unknown> | undefined;
 };
 type AdvancedTableProps<T> = {
     data: T[];
@@ -164,14 +201,14 @@ type AdvancedTableProps<T> = {
     pagination?: boolean;
     searchRightSideElement?: ReactElement;
     loading?: boolean;
-    handleRowClicked?: (row: T, index: number, router: any) => void;
+    handleRowClicked?: (row: T, index: number, router: unknown) => void;
     storageKey?: string;
     /** Show or hide the built-in light/dark mode toggle. Defaults to true.
      *  Set to false when you control the theme externally via a wrapper:
      *  <div className="rg-theme-dark"><RGGrid ... showThemeSwitch={false} /></div> */
     showThemeSwitch?: boolean;
 };
-declare const AdvancedTable: <T extends Record<string, any>>(props: AdvancedTableProps<T> & {
+declare const AdvancedTable: <T extends Record<string, unknown>>(props: AdvancedTableProps<T> & {
     ref?: React.Ref<RGGridHandle>;
 }) => JSX.Element;
 
@@ -202,31 +239,84 @@ type DarkLightModeSwitchProps = {
  */
 declare function DarkLightModeSwitch({ storageKey, onChange, theme: controlledTheme, defaultTheme, persist, syncWithDocumentClass, }?: DarkLightModeSwitchProps): react_jsx_runtime.JSX.Element;
 
-type RulesPluginOptions<T> = {
+type UseFeaturePipelineArgs<T> = {
+    data: T[];
+    columns: Column<T>[];
+    plugins: FeaturePlugin<T>[];
+    options: AdvancedTableProps<T>;
+    api: GridApi<T>;
+};
+type FeaturePipelineResult<T> = {
+    rows: ViewRow<T>[];
+    pluginApis: Record<string, Record<string, unknown>>;
+};
+declare const sortFeaturePlugins: <T>(plugins: FeaturePlugin<T>[]) => FeaturePlugin<T>[];
+declare const useFeaturePipeline: <T>({ data, columns, plugins, options, api, }: UseFeaturePipelineArgs<T>) => FeaturePipelineResult<T>;
+
+declare const FEATURE_PLUGIN_PRIORITY: {
+    readonly tree: 50;
+    readonly filtering: 100;
+    readonly sorting: 200;
+    readonly rowReorder: 300;
+    readonly pagination: 400;
+    readonly rules: 500;
+    readonly workflow: 600;
+    readonly audit: 700;
+};
+
+type ColumnFilters = Record<string, string[]>;
+type FilteringPluginOptions<T> = {
+    columnFilters: ColumnFilters;
+    globalFilter?: string;
+    getValue?: (row: T, columnKey: string) => unknown;
+};
+declare const useFilteringFeaturePlugin: <T>({ columnFilters, globalFilter, getValue, }: FilteringPluginOptions<T>) => FeaturePlugin<T>;
+
+type SortDirection = "asc" | "desc";
+type SortConfig = {
+    key: string;
+    direction: SortDirection;
+};
+type SortingPluginOptions<T> = {
+    sortConfig: SortConfig;
+    enabled?: boolean;
+    getValue?: (row: T, columnKey: string) => unknown;
+};
+declare const useSortingFeaturePlugin: <T>({ sortConfig, enabled, getValue, }: SortingPluginOptions<T>) => FeaturePlugin<T>;
+
+type RowReorderPluginOptions = {
+    enabled?: boolean;
+};
+declare const useRowReorderFeaturePlugin: <T>({ enabled, }?: RowReorderPluginOptions) => FeaturePlugin<T>;
+
+type PageSize = number | "all";
+type PaginationPluginOptions = {
+    enabled?: boolean;
+    currentPage: number;
+    pageSize: PageSize;
+};
+declare const usePaginationFeaturePlugin: <T>({ enabled, currentPage, pageSize, }: PaginationPluginOptions) => FeaturePlugin<T>;
+
+type RulesFeaturePluginOptions<T> = {
     data: T[];
     rules?: Rule<T>[];
-    getRowId: (row: T, index: number) => string;
-    getValue: (row: T, columnKey: string) => any;
-    theme: "light" | "dark";
-    scrollContainer?: HTMLElement | null;
+    getRowId: (row: T, index: number) => string | number;
+    getValue: (row: T, columnKey: string) => unknown;
 };
-declare const useRulesPlugin: <T>({ data, rules, getRowId, getValue, theme, scrollContainer, }: RulesPluginOptions<T>) => GridPlugin<T>;
+declare const useRulesFeaturePlugin: <T>({ data, rules, getRowId, getValue, }: RulesFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
-type AuditPluginOptions = {
+type AuditFeaturePluginOptions = {
     audit?: AuditConfig;
     onAuditLog?: (log: AuditLog) => void;
     onAuditLogsChange?: (logs: AuditLog[]) => void;
-    showRecentEdits?: boolean;
 };
-declare const useAuditPlugin: <T>({ audit, onAuditLog, onAuditLogsChange, showRecentEdits, }: AuditPluginOptions) => GridPlugin<T>;
+declare const useAuditFeaturePlugin: <T>({ audit, onAuditLog, onAuditLogsChange, }: AuditFeaturePluginOptions) => FeaturePlugin<T>;
 
-type WorkflowPluginOptions<T> = {
+type WorkflowFeaturePluginOptions<T> = {
     workflow?: WorkflowConfig<T>;
     onStateChange?: (row: T, newState: string) => void;
-    getValue: (row: T, columnKey: string) => any;
-    theme: "light" | "dark";
-    scrollContainer?: HTMLElement | null;
+    getValue: (row: T, columnKey: string) => unknown;
 };
-declare const useWorkflowPlugin: <T>({ workflow, onStateChange, getValue, theme, scrollContainer, }: WorkflowPluginOptions<T>) => GridPlugin<T>;
+declare const useWorkflowFeaturePlugin: <T>({ workflow, onStateChange, getValue, }: WorkflowFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
-export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, type GridPlugin, type GridPluginHooks, type GridRulesState, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type WorkflowApi, type WorkflowConfig, useAuditPlugin, useAuditTrail, useGridRules, useRulesPlugin, useWorkflow, useWorkflowPlugin };
+export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GridApi, type GridContext, type GridPlugin, type GridPluginHooks, type GridRulesState, type LegacyGridPlugin, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type ViewRow, type WorkflowApi, type WorkflowConfig, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin };
