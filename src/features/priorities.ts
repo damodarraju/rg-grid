@@ -1,10 +1,10 @@
 export const FEATURE_PLUGIN_PRIORITY = {
-  tree: 50,
-  filtering: 100,
-  sorting: 200,
-  rowReorder: 300,
-  pagination: 400,
-  rules: 500,
-  workflow: 600,
-  audit: 700,
+  tree: 1,
+  filtering: 2,
+  sorting: 3,
+  rowReorder: 4,
+  pagination: 5,
+  rules: 6,
+  workflow: 7,
+  audit: 8,
 } as const;

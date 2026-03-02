@@ -30,6 +30,36 @@ type WorkflowRequest = {
   updated: string;
 };
 
+type OrgMember = {
+  id: number;
+  managerId?: number;
+  name: string;
+  avatar?: string;
+  title: string;
+  department:
+    | "Executive"
+    | "Engineering"
+    | "Product"
+    | "Finance"
+    | "Operations";
+  location: "San Francisco" | "New York" | "London" | "Remote";
+  level: "L3" | "L4" | "L5" | "L6" | "L7";
+  budget: number;
+  status: "draft" | "review" | "approved" | "rejected";
+};
+
+type MediaNode = {
+  id: string;
+  title: string;
+  cover?: string;
+  artist: string;
+  kind: "Album" | "Track";
+  genre: string;
+  duration: string;
+  streams: number;
+  tracks?: MediaNode[];
+};
+
 const SAMPLE_DATA: Account[] = [
   {
     id: 1001,
@@ -352,6 +382,502 @@ const WORKFLOW_DATA: WorkflowRequest[] = [
   },
 ];
 
+const ORG_DATA: OrgMember[] = [
+  {
+    id: 1,
+    name: "Aria Sloan",
+    title: "CEO",
+    department: "Executive",
+    location: "San Francisco",
+    level: "L7",
+    budget: 2500000,
+    status: "approved",
+  },
+  {
+    id: 2,
+    managerId: 1,
+    name: "Noah Patel",
+    title: "CTO",
+    department: "Engineering",
+    location: "San Francisco",
+    level: "L7",
+    budget: 1800000,
+    status: "review",
+  },
+  {
+    id: 3,
+    managerId: 1,
+    name: "Maya Ortiz",
+    title: "CFO",
+    department: "Finance",
+    location: "New York",
+    level: "L7",
+    budget: 950000,
+    status: "approved",
+  },
+  {
+    id: 4,
+    managerId: 1,
+    name: "Liam Chen",
+    title: "COO",
+    department: "Operations",
+    location: "London",
+    level: "L7",
+    budget: 780000,
+    status: "review",
+  },
+  {
+    id: 5,
+    managerId: 2,
+    name: "Olivia Kim",
+    title: "Director of Platform",
+    department: "Engineering",
+    location: "Remote",
+    level: "L6",
+    budget: 420000,
+    status: "review",
+  },
+  {
+    id: 6,
+    managerId: 2,
+    name: "Ethan Brooks",
+    title: "Director of Product",
+    department: "Product",
+    location: "New York",
+    level: "L6",
+    budget: 360000,
+    status: "draft",
+  },
+  {
+    id: 7,
+    managerId: 5,
+    name: "Ava Rivera",
+    title: "Staff Engineer",
+    department: "Engineering",
+    location: "Remote",
+    level: "L5",
+    budget: 210000,
+    status: "approved",
+  },
+  {
+    id: 8,
+    managerId: 5,
+    name: "Jonas Weber",
+    title: "Senior Engineer",
+    department: "Engineering",
+    location: "London",
+    level: "L4",
+    budget: 165000,
+    status: "review",
+  },
+  {
+    id: 9,
+    managerId: 6,
+    name: "Priya Nair",
+    title: "Product Manager",
+    department: "Product",
+    location: "San Francisco",
+    level: "L5",
+    budget: 185000,
+    status: "draft",
+  },
+  {
+    id: 10,
+    managerId: 4,
+    name: "Lucas Grant",
+    title: "Ops Program Lead",
+    department: "Operations",
+    location: "Remote",
+    level: "L4",
+    budget: 145000,
+    status: "rejected",
+  },
+  {
+    id: 11,
+    managerId: 3,
+    name: "Sienna Moore",
+    title: "Director of Finance Systems",
+    department: "Finance",
+    location: "New York",
+    level: "L6",
+    budget: 340000,
+    status: "review",
+  },
+  {
+    id: 12,
+    managerId: 11,
+    name: "Victor Ramos",
+    title: "FP&A Manager",
+    department: "Finance",
+    location: "London",
+    level: "L5",
+    budget: 205000,
+    status: "approved",
+  },
+  {
+    id: 13,
+    managerId: 12,
+    name: "Elena Rossi",
+    title: "Senior Financial Analyst",
+    department: "Finance",
+    location: "Remote",
+    level: "L4",
+    budget: 135000,
+    status: "review",
+  },
+  {
+    id: 14,
+    managerId: 4,
+    name: "Haruto Sato",
+    title: "Director of Global Ops",
+    department: "Operations",
+    location: "London",
+    level: "L6",
+    budget: 330000,
+    status: "review",
+  },
+  {
+    id: 15,
+    managerId: 14,
+    name: "Alina Gupta",
+    title: "Supply Chain Lead",
+    department: "Operations",
+    location: "New York",
+    level: "L5",
+    budget: 198000,
+    status: "draft",
+  },
+  {
+    id: 16,
+    managerId: 2,
+    name: "Mia Novak",
+    title: "Director of Security Engineering",
+    department: "Engineering",
+    location: "San Francisco",
+    level: "L6",
+    budget: 410000,
+    status: "approved",
+  },
+  {
+    id: 17,
+    managerId: 16,
+    name: "Zoe Ramirez",
+    title: "Staff Security Engineer",
+    department: "Engineering",
+    location: "Remote",
+    level: "L5",
+    budget: 225000,
+    status: "review",
+  },
+  {
+    id: 18,
+    managerId: 6,
+    name: "Nora Bennett",
+    title: "Principal Product Designer",
+    department: "Product",
+    location: "San Francisco",
+    level: "L5",
+    budget: 215000,
+    status: "approved",
+  },
+  {
+    id: 19,
+    managerId: 6,
+    name: "James Reed",
+    title: "Growth Product Manager",
+    department: "Product",
+    location: "Remote",
+    level: "L4",
+    budget: 178000,
+    status: "review",
+  },
+  {
+    id: 20,
+    managerId: 5,
+    name: "Leo Park",
+    title: "Platform Engineer",
+    department: "Engineering",
+    location: "London",
+    level: "L4",
+    budget: 158000,
+    status: "draft",
+  },
+  {
+    id: 21,
+    managerId: 5,
+    name: "Isla Grant",
+    title: "Site Reliability Engineer",
+    department: "Engineering",
+    location: "New York",
+    level: "L3",
+    budget: 132000,
+    status: "approved",
+  },
+  {
+    id: 22,
+    managerId: 14,
+    name: "Jonas Cole",
+    title: "Regional Operations Manager",
+    department: "Operations",
+    location: "Remote",
+    level: "L4",
+    budget: 166000,
+    status: "review",
+  },
+];
+
+const MEDIA_DATA: MediaNode[] = [
+  {
+    id: "album-aurora",
+    title: "Aurora Signals",
+    cover: "https://picsum.photos/seed/aurora-signals/140/140",
+    artist: "Northwind Ensemble",
+    kind: "Album",
+    genre: "Electronic",
+    duration: "-",
+    streams: 42000000,
+    tracks: [
+      {
+        id: "track-aurora-01",
+        title: "Daybreak",
+        artist: "Northwind Ensemble",
+        kind: "Track",
+        genre: "Electronic",
+        duration: "3:49",
+        streams: 8800000,
+      },
+      {
+        id: "track-aurora-02",
+        title: "Static Bloom",
+        artist: "Northwind Ensemble",
+        kind: "Track",
+        genre: "Electronic",
+        duration: "4:11",
+        streams: 6100000,
+      },
+    ],
+  },
+  {
+    id: "album-midnight",
+    title: "Midnight Courier",
+    cover: "https://picsum.photos/seed/midnight-courier/140/140",
+    artist: "Violet Transit",
+    kind: "Album",
+    genre: "Synthwave",
+    duration: "-",
+    streams: 31500000,
+    tracks: [
+      {
+        id: "track-midnight-01",
+        title: "Neon Route",
+        artist: "Violet Transit",
+        kind: "Track",
+        genre: "Synthwave",
+        duration: "4:02",
+        streams: 5400000,
+      },
+    ],
+  },
+  {
+    id: "album-harbor",
+    title: "Harbor Sessions",
+    cover: "https://picsum.photos/seed/harbor-sessions/140/140",
+    artist: "Glass Lantern",
+    kind: "Album",
+    genre: "Indie",
+    duration: "-",
+    streams: 22800000,
+    tracks: [
+      {
+        id: "track-harbor-01",
+        title: "Tidal Roads",
+        artist: "Glass Lantern",
+        kind: "Track",
+        genre: "Indie",
+        duration: "3:57",
+        streams: 3900000,
+      },
+      {
+        id: "track-harbor-02",
+        title: "Harborline",
+        artist: "Glass Lantern",
+        kind: "Track",
+        genre: "Indie",
+        duration: "4:09",
+        streams: 3050000,
+      },
+    ],
+  },
+  {
+    id: "album-solar",
+    title: "Solar Drift",
+    cover: "https://picsum.photos/seed/solar-drift/140/140",
+    artist: "Atlas District",
+    kind: "Album",
+    genre: "Alt Pop",
+    duration: "-",
+    streams: 27400000,
+    tracks: [
+      {
+        id: "track-solar-01",
+        title: "Polar Morning",
+        artist: "Atlas District",
+        kind: "Track",
+        genre: "Alt Pop",
+        duration: "3:36",
+        streams: 3600000,
+      },
+      {
+        id: "track-solar-02",
+        title: "Heat Map",
+        artist: "Atlas District",
+        kind: "Track",
+        genre: "Alt Pop",
+        duration: "3:58",
+        streams: 3310000,
+      },
+    ],
+  },
+  {
+    id: "album-cobalt",
+    title: "Cobalt Nights",
+    cover: "https://picsum.photos/seed/cobalt-nights/140/140",
+    artist: "Cedar Static",
+    kind: "Album",
+    genre: "Rock",
+    duration: "-",
+    streams: 19800000,
+    tracks: [
+      {
+        id: "track-cobalt-01",
+        title: "Afterburn",
+        artist: "Cedar Static",
+        kind: "Track",
+        genre: "Rock",
+        duration: "4:12",
+        streams: 2480000,
+      },
+      {
+        id: "track-cobalt-02",
+        title: "Late Checkout",
+        artist: "Cedar Static",
+        kind: "Track",
+        genre: "Rock",
+        duration: "4:41",
+        streams: 2820000,
+      },
+    ],
+  },
+  {
+    id: "album-echo",
+    title: "Echo District",
+    cover: "https://picsum.photos/seed/echo-district/140/140",
+    artist: "Nimbus Avenue",
+    kind: "Album",
+    genre: "R&B",
+    duration: "-",
+    streams: 33200000,
+    tracks: [
+      {
+        id: "track-echo-01",
+        title: "Threadline",
+        artist: "Nimbus Avenue",
+        kind: "Track",
+        genre: "R&B",
+        duration: "3:47",
+        streams: 4200000,
+      },
+      {
+        id: "track-echo-02",
+        title: "Dimmer",
+        artist: "Nimbus Avenue",
+        kind: "Track",
+        genre: "R&B",
+        duration: "4:18",
+        streams: 3780000,
+      },
+    ],
+  },
+];
+
+const MEDIA_LAZY_TRACKS: Record<string, MediaNode[]> = {
+  "album-aurora": [
+    {
+      id: "track-aurora-03",
+      title: "Vector Rain",
+      artist: "Northwind Ensemble",
+      kind: "Track",
+      genre: "Electronic",
+      duration: "4:07",
+      streams: 2950000,
+    },
+  ],
+  "album-midnight": [
+    {
+      id: "track-midnight-02",
+      title: "Signal Fade",
+      artist: "Violet Transit",
+      kind: "Track",
+      genre: "Synthwave",
+      duration: "4:28",
+      streams: 3200000,
+    },
+    {
+      id: "track-midnight-03",
+      title: "Inbound",
+      artist: "Violet Transit",
+      kind: "Track",
+      genre: "Synthwave",
+      duration: "3:41",
+      streams: 2750000,
+    },
+  ],
+  "album-harbor": [
+    {
+      id: "track-harbor-03",
+      title: "Rope & Anchor",
+      artist: "Glass Lantern",
+      kind: "Track",
+      genre: "Indie",
+      duration: "3:33",
+      streams: 2410000,
+    },
+  ],
+  "album-solar": [
+    {
+      id: "track-solar-03",
+      title: "Sunroom",
+      artist: "Atlas District",
+      kind: "Track",
+      genre: "Alt Pop",
+      duration: "3:21",
+      streams: 2640000,
+    },
+  ],
+  "album-cobalt": [
+    {
+      id: "track-cobalt-03",
+      title: "Redline Letters",
+      artist: "Cedar Static",
+      kind: "Track",
+      genre: "Rock",
+      duration: "5:02",
+      streams: 2210000,
+    },
+  ],
+  "album-echo": [
+    {
+      id: "track-echo-03",
+      title: "Soft Return",
+      artist: "Nimbus Avenue",
+      kind: "Track",
+      genre: "R&B",
+      duration: "4:05",
+      streams: 2860000,
+    },
+  ],
+};
+
 const STATUS_STYLES: Record<Account["status"], string> = {
   Healthy: "bg-green-50 text-green-700 border border-green-200",
   "At Risk": "bg-amber-50 text-amber-700 border border-amber-200",
@@ -400,6 +926,46 @@ const formatTimestamp = (timestamp: number) =>
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(timestamp));
+
+const getInitials = (value: string) =>
+  value
+    .split(" ")
+    .map((part) => part[0] ?? "")
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
+const hashSeed = (value: string) => {
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) >>> 0;
+  }
+  return hash;
+};
+
+const ORG_INITIAL_THEMES = [
+  "bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-900/35 dark:text-sky-100 dark:border-sky-800",
+  "bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-900/35 dark:text-emerald-100 dark:border-emerald-800",
+  "bg-violet-100 text-violet-800 border-violet-200 dark:bg-violet-900/35 dark:text-violet-100 dark:border-violet-800",
+  "bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-900/35 dark:text-amber-100 dark:border-amber-800",
+  "bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-900/35 dark:text-rose-100 dark:border-rose-800",
+  "bg-cyan-100 text-cyan-800 border-cyan-200 dark:bg-cyan-900/35 dark:text-cyan-100 dark:border-cyan-800",
+];
+
+const MEDIA_COVER_GRADIENTS = [
+  "from-fuchsia-600 via-violet-600 to-indigo-700",
+  "from-cyan-500 via-blue-600 to-indigo-700",
+  "from-emerald-500 via-teal-600 to-cyan-700",
+  "from-amber-500 via-orange-600 to-rose-700",
+  "from-pink-500 via-rose-600 to-red-700",
+  "from-slate-500 via-slate-700 to-slate-900",
+];
+
+const themeBySeed = (themes: string[], seed: string) =>
+  themes[hashSeed(seed) % themes.length];
+
+const orgInitialTheme = (name: string) => themeBySeed(ORG_INITIAL_THEMES, name);
+const mediaCoverTheme = (id: string) => themeBySeed(MEDIA_COVER_GRADIENTS, id);
 
 const BASE_COLUMNS: Column<Account>[] = [
   { key: "id", label: "ID", sortable: true, width: 70, align: "center" },
@@ -618,6 +1184,19 @@ const PRIORITY_STYLES: Record<WorkflowRequest["priority"], string> = {
   High: "bg-rose-50 text-rose-700 border border-rose-200",
 };
 
+const ORG_LEVEL_STYLES: Record<OrgMember["level"], string> = {
+  L3: "bg-slate-50 text-slate-700 border border-slate-200",
+  L4: "bg-blue-50 text-blue-700 border border-blue-200",
+  L5: "bg-indigo-50 text-indigo-700 border border-indigo-200",
+  L6: "bg-purple-50 text-purple-700 border border-purple-200",
+  L7: "bg-rose-50 text-rose-700 border border-rose-200",
+};
+
+const MEDIA_KIND_STYLES: Record<MediaNode["kind"], string> = {
+  Album: "bg-emerald-50 text-emerald-700 border border-emerald-200",
+  Track: "bg-sky-50 text-sky-700 border border-sky-200",
+};
+
 const WORKFLOW_COLUMNS: Column<WorkflowRequest>[] = [
   { key: "id", label: "ID", sortable: true, width: 70 },
   { key: "request", label: "Request", sortable: true },
@@ -670,6 +1249,166 @@ const WORKFLOW_CONFIG = {
   },
 };
 
+const ORG_WORKFLOW_CONFIG = {
+  column: "status",
+  states: ["draft", "review", "approved", "rejected"],
+  transitions: {
+    draft: ["review"],
+    review: ["approved", "rejected"],
+    rejected: ["review"],
+  },
+};
+
+const ORG_COLUMNS: Column<OrgMember>[] = [
+  {
+    key: "name",
+    label: "Name",
+    sortable: true,
+    render: (_value, row) => (
+      <div className="flex items-center gap-2 min-w-0">
+        {row.avatar ? (
+          <img
+            src={row.avatar}
+            alt={`${row.name} avatar`}
+            loading="lazy"
+            className="h-7 w-7 rounded-full border border-grey-100 dark:border-slate-700 object-cover flex-shrink-0"
+          />
+        ) : (
+          <span
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-full border text-[10px] font-semibold tracking-wide flex-shrink-0 ${orgInitialTheme(row.name)}`}
+          >
+            {getInitials(row.name)}
+          </span>
+        )}
+        <span className="truncate">{row.name}</span>
+      </div>
+    ),
+  },
+  { key: "id", label: "ID", sortable: true, width: 70 },
+  { key: "title", label: "Title", sortable: true },
+  { key: "department", label: "Department", sortable: true, showFilter: true },
+  {
+    key: "location",
+    label: "Location",
+    sortable: true,
+    showFilter: true,
+    editable: true,
+  },
+  {
+    key: "level",
+    label: "Level",
+    sortable: true,
+    render: (value) => (
+      <span
+        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${ORG_LEVEL_STYLES[value as OrgMember["level"]]}`}
+      >
+        {value as string}
+      </span>
+    ),
+  },
+  {
+    key: "budget",
+    label: "Budget",
+    sortable: true,
+    editable: true,
+    render: (value) => formatCurrency(Number(value)),
+  },
+  {
+    key: "status",
+    label: "Status",
+    sortable: true,
+    showFilter: true,
+  },
+];
+
+const ORG_RULES: Rule<OrgMember>[] = [
+  {
+    column: "budget",
+    condition: (_value, row) =>
+      row.department === "Engineering" &&
+      (row.level === "L6" || row.level === "L7") &&
+      row.budget < 500000,
+    action: "warn",
+    message: "Leadership budget is below engineering baseline",
+  },
+  {
+    column: "location",
+    condition: (_value, row) => row.level === "L7" && row.location === "Remote",
+    action: "info",
+    message: "Executive role is fully remote",
+  },
+  {
+    column: "status",
+    condition: (value) => value === "rejected",
+    action: "error",
+    message: "Plan rejected; requires rework",
+  },
+];
+
+const MEDIA_COLUMNS: Column<MediaNode>[] = [
+  {
+    key: "title",
+    label: "Title",
+    sortable: true,
+    render: (_value, row) => (
+      <div className="flex items-center gap-2 min-w-0">
+        {row.cover ? (
+          <img
+            src={row.cover}
+            alt={`${row.title} cover`}
+            loading="lazy"
+            className="h-10 w-10 rounded-md border border-grey-100 dark:border-slate-700 object-cover flex-shrink-0"
+          />
+        ) : (
+          <div
+            className={`relative h-10 w-10 overflow-hidden rounded-md border border-grey-100 dark:border-slate-700 bg-gradient-to-br ${mediaCoverTheme(row.id)} flex-shrink-0`}
+            aria-hidden
+          >
+            <div className="absolute inset-0 bg-black/15" />
+            <div className="absolute left-1 right-1 bottom-1">
+              <div className="truncate text-[8px] font-semibold leading-none tracking-wide text-white/90">
+                {row.kind === "Album" ? "ALBUM" : "TRACK"}
+              </div>
+            </div>
+          </div>
+        )}
+        <span className="truncate">{row.title}</span>
+      </div>
+    ),
+  },
+  { key: "artist", label: "Artist", sortable: true },
+  {
+    key: "kind",
+    label: "Type",
+    sortable: true,
+    showFilter: true,
+    render: (value) => (
+      <span
+        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${MEDIA_KIND_STYLES[value as MediaNode["kind"]]}`}
+      >
+        {value as string}
+      </span>
+    ),
+  },
+  { key: "genre", label: "Genre", sortable: true, showFilter: true },
+  { key: "duration", label: "Duration", sortable: true },
+  {
+    key: "streams",
+    label: "Streams",
+    sortable: true,
+    render: (value) => Number(value).toLocaleString("en-US"),
+  },
+];
+
+const MEDIA_RULES: Rule<MediaNode>[] = [
+  {
+    column: "streams",
+    condition: (_value, row) => row.kind === "Track" && row.streams < 3000000,
+    action: "warn",
+    message: "Track is under 3M streams",
+  },
+];
+
 const WATCHLIST = new Set(["fraudlabs.io", "shadowit.co"]);
 
 const delay = (ms: number, signal?: AbortSignal) =>
@@ -686,6 +1425,12 @@ const delay = (ms: number, signal?: AbortSignal) =>
     }
     signal.addEventListener("abort", onAbort, { once: true });
   });
+
+const loadMediaChildren = async (row: MediaNode): Promise<MediaNode[]> => {
+  if (row.kind !== "Album") return [];
+  await delay(180);
+  return MEDIA_LAZY_TRACKS[row.id] ? [...MEDIA_LAZY_TRACKS[row.id]] : [];
+};
 
 const RULES: Rule<Account>[] = [
   {
@@ -770,6 +1515,10 @@ const RULES: Rule<Account>[] = [
 ];
 
 export default function Home() {
+  const [accordionMode, setAccordionMode] = useState<"single" | "multiple">(
+    "multiple",
+  );
+
   return (
     <main className="p-8 min-h-screen bg-white-150 dark:bg-slate-950 transition-colors duration-200">
       <div className="mb-6">
@@ -874,6 +1623,124 @@ export default function Home() {
           columns={EDITABLE_COLUMNS}
           showRecentEdits={false}
         />
+
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+              Employee Hierarchy (Tree + Rules + Workflow + Audit)
+            </h2>
+            <p className="text-xs text-grey-300 dark:text-slate-400">
+              Flat parent-child model with accordion rows and full plugin stack.
+            </p>
+          </div>
+          <AdvancedTable<OrgMember>
+            key={`accordion-mode-${accordionMode}`}
+            data={ORG_DATA}
+            columns={ORG_COLUMNS}
+            getRowId={(row) => row.id}
+            tree={{
+              getId: (row) => row.id,
+              getParentId: (row) => row.managerId,
+              defaultExpanded: true,
+              indentSize: 18,
+            }}
+            rules={ORG_RULES}
+            workflow={ORG_WORKFLOW_CONFIG}
+            audit={{ enabled: true, getUser: () => "org-admin@rggrid.com" }}
+            editable
+            showRecentEdits
+            defaultPageSize={8}
+            pagination
+            sortable
+            resizable
+            rowReorderable={false}
+          />
+        </section>
+
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+              Album → Tracks (Nested Tree + Lazy Children)
+            </h2>
+            <p className="text-xs text-grey-300 dark:text-slate-400">
+              Nested children model with deterministic expansion, filtering, and
+              sorting.
+            </p>
+          </div>
+          <AdvancedTable<MediaNode>
+            data={MEDIA_DATA}
+            columns={MEDIA_COLUMNS}
+            getRowId={(row) => row.id}
+            tree={{
+              childrenKey: "tracks",
+              getId: (row) => row.id,
+              defaultExpanded: false,
+              indentSize: 18,
+              lazyLoadChildren: loadMediaChildren,
+            }}
+            rules={MEDIA_RULES}
+            defaultPageSize={8}
+            pagination
+            sortable
+            resizable
+            rowReorderable={false}
+          />
+        </section>
+
+        <section className="space-y-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+                Accordion Mode Selector (Single vs Multiple Open)
+              </h2>
+              <p className="text-xs text-grey-300 dark:text-slate-400">
+                Switch between one-open-at-a-time accordion and multi-open tree
+                behavior.
+              </p>
+            </div>
+            <div className="inline-flex items-center rounded-lg border border-grey-100 dark:border-slate-700 p-1 bg-white dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setAccordionMode("single")}
+                className={`px-3 py-1.5 text-xs rounded-md transition-colors ${
+                  accordionMode === "single"
+                    ? "bg-dark-200 text-white dark:bg-slate-100 dark:text-slate-900"
+                    : "text-grey-300 hover:text-dark-200 dark:text-slate-300 dark:hover:text-slate-100"
+                }`}
+              >
+                Single Open
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccordionMode("multiple")}
+                className={`px-3 py-1.5 text-xs rounded-md transition-colors ${
+                  accordionMode === "multiple"
+                    ? "bg-dark-200 text-white dark:bg-slate-100 dark:text-slate-900"
+                    : "text-grey-300 hover:text-dark-200 dark:text-slate-300 dark:hover:text-slate-100"
+                }`}
+              >
+                Multiple Open
+              </button>
+            </div>
+          </div>
+          <AdvancedTable<OrgMember>
+            data={ORG_DATA}
+            columns={ORG_COLUMNS}
+            getRowId={(row) => row.id}
+            tree={{
+              getId: (row) => row.id,
+              getParentId: (row) => row.managerId,
+              defaultExpanded: false,
+              indentSize: 18,
+              expansionMode: accordionMode,
+            }}
+            defaultPageSize={10}
+            pagination
+            sortable
+            resizable
+            rowReorderable={false}
+          />
+        </section>
       </div>
     </main>
   );

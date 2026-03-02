@@ -116,35 +116,44 @@ Built-in priorities:
 
 ```ts
 FEATURE_PLUGIN_PRIORITY = {
-  tree: 50,
-  filtering: 100,
-  sorting: 200,
-  rowReorder: 300,
-  pagination: 400,
-  rules: 500,
-  workflow: 600,
-  audit: 700,
+  tree: 1,
+  filtering: 2,
+  sorting: 3,
+  rowReorder: 4,
+  pagination: 5,
+  rules: 6,
+  workflow: 7,
+  audit: 8,
 };
 ```
 
 Execution order:
 
-1. filtering
-2. sorting
-3. rowReorder
-4. pagination
-5. rules
-6. workflow
-7. audit
+1. tree
+2. filtering
+3. sorting
+4. rowReorder
+5. pagination
+6. rules
+7. workflow
+8. audit
+
+### Tree
+
+- Builds hierarchical structure from flat (`getParentId`) or nested (`childrenKey`) data.
+- Flattens visible rows and injects tree metadata (`depth`, `hasChildren`, `expanded`) into `CoreRow.meta`.
+- Exposes imperative APIs (`toggleNode`, `expandAll`, `collapseAll`) through plugin registry.
 
 ### Filtering
 
 - Applies column + global filters in `transformRows`.
+- When tree metadata exists, it preserves ancestor visibility for matching descendants.
 - Exposes counts through `getPublicApi`.
 
 ### Sorting
 
 - Applies stable sorting in `transformRows`.
+- When tree metadata exists, sorts within sibling groups only.
 - Runs after filtering.
 
 ### Row Reordering
@@ -210,14 +219,6 @@ RGGrid accepts both:
 
 Legacy plugins are adapted internally so existing consumers continue to work.
 
-## Tree / Grouping / Virtualization Readiness
+## Grouping / Virtualization Readiness
 
-The pipeline is prepared for hierarchical pre-processing:
-
-- a future Tree plugin can run before filtering (`priority: 50`)
-- tree expansion can flatten into `CoreRow[]`
-- depth metadata can flow through `ViewRow.depth`
-- existing UI rendering can remain unchanged
-
-The same model applies to future grouping and virtualization plugins.
-
+The tree model is now first-class and the same pipeline shape applies to future grouping and virtualization plugins.
