@@ -1,31 +1,39 @@
 # @rg-grid/rg-grid
 
-RGGrid is a production-grade React + TypeScript data grid for internal tools and business applications.
+**RGGrid** is a production-grade **React + TypeScript data grid** built for internal tools and business applications.
 
-It ships with an API-first, logic-first architecture: feature behavior runs through deterministic plugins, while the UI stays a thin render layer.
+It follows an **API-first, logic-first architecture** — all behavior runs through deterministic feature plugins, while the UI remains a thin, replaceable render layer.
 
-## Homepage
+No wrapper components. No hidden magic. Fully extensible.
 
-- Live demo: [https://rg-grid.vercel.app/](https://rg-grid.vercel.app/)
+---
 
-## Quick Start
+## 🌐 Live Demo
 
-### Install
+👉 https://rg-grid.vercel.app/
+
+---
+
+# 🚀 Quick Start
+
+## Install
 
 ```bash
 npm install @rg-grid/rg-grid
 npm install react react-dom
 ```
 
-### Import styles
+## Import Styles
 
 ```ts
 import "@rg-grid/rg-grid/styles.css";
 ```
 
-Tailwind is not required in consumer apps.
+Tailwind is **not required** in consumer applications.
 
-### Basic usage
+---
+
+## Basic Usage
 
 ```tsx
 import "@rg-grid/rg-grid/styles.css";
@@ -70,39 +78,61 @@ export default function Page() {
 }
 ```
 
-## Feature Highlights
+---
+
+# ✨ Feature Highlights
+
+### Core Grid
 
 - Sorting
 - Column + global filtering
 - Pagination
-- Column resizing + column reordering
+- Column resizing
+- Column reordering (drag & drop)
 - Row reordering
+- Editable cells
 - URL state sync (`page`, `pageSize`)
+- SSR-safe behavior
+
+### Advanced Features
+
+- Deterministic plugin system
 - Rules engine (sync + async)
 - Audit trail
 - Workflow states + transitions
-- Plugin system
 - Tree / hierarchical rows (accordion)
-- Light/Dark themes + token-based design system
-- SSR-safe behavior
+- Light / Dark theme
+- Token-based design system
+- Imperative plugin API registry
 
-## Architecture
+---
 
-Full architecture guide: [docs/architecture.md](./docs/architecture.md)
+# 🧠 Architecture
 
-Includes:
+Full guide:  
+📄 `docs/architecture.md`
 
-- deterministic data pipeline (`Raw -> CoreRow -> Plugins -> ViewRow -> Render`)
-- `FeaturePlugin<T>` contract
-- `useFeaturePipeline` behavior
-- built-in plugin execution order and priorities
-- imperative plugin API registry
-- legacy plugin compatibility
-- tree plugin behavior + metadata contract
+### Deterministic Data Pipeline
 
-## Common Usage
+```
+Raw Data
+   ↓
+CoreRow
+   ↓
+Feature Plugins (ordered, priority-based)
+   ↓
+ViewRow
+   ↓
+Render Layer
+```
 
-### Rules
+RGGrid is designed so **features compose cleanly without wrappers**.
+
+---
+
+# 🔎 Common Usage Patterns
+
+## Rules Engine
 
 ```tsx
 import type { Rule } from "@rg-grid/rg-grid";
@@ -119,7 +149,11 @@ const rules: Rule<Account>[] = [
 <RGGrid data={data} columns={columns} rules={rules} />;
 ```
 
-### Audit + Imperative API
+Supports sync + async validations.
+
+---
+
+## Audit + Imperative API
 
 ```tsx
 import { useRef } from "react";
@@ -142,68 +176,9 @@ const auditApi = gridRef.current?.getPlugin?.("audit");
 const sameLogs = auditApi?.getAuditLogs?.() ?? [];
 ```
 
-### Custom Cell Render (Derived Status)
+---
 
-```tsx
-type Appointment = {
-  id: number;
-  name: string;
-  date: string;
-  isCompleted: boolean;
-};
-
-const columns: Column<Appointment>[] = [
-  { key: "name", label: "Patient Name" },
-  { key: "date", label: "Date" },
-  {
-    key: "isCompleted",
-    label: "Status",
-    render: (_value, row) => (row.isCompleted ? "Completed" : "Pending"),
-  },
-];
-```
-
-If you want editable workflow transitions, point `workflow.column` to a real state field in the grid data (for example `status`), then map it back to your boolean model in `onStateChange`.
-
-```tsx
-type AppointmentRow = Appointment & {
-  status: "Pending" | "Completed";
-};
-
-const gridData: AppointmentRow[] = appointments.map((item) => ({
-  ...item,
-  status: item.isCompleted ? "Completed" : "Pending",
-}));
-
-const workflow = {
-  column: "status",
-  states: ["Pending", "Completed"],
-  transitions: {
-    Pending: ["Completed"],
-  },
-};
-
-<RGGrid
-  data={gridData}
-  columns={[
-    { key: "name", label: "Patient Name" },
-    { key: "date", label: "Date" },
-    { key: "status", label: "Status" },
-  ]}
-  workflow={workflow}
-  onStateChange={(row, newState) => {
-    setAppointments((prev) =>
-      prev.map((item) =>
-        item.id === row.id
-          ? { ...item, isCompleted: newState === "Completed" }
-          : item,
-      ),
-    );
-  }}
-/>;
-```
-
-### Workflow
+## Workflow
 
 ```tsx
 const workflow = {
@@ -226,7 +201,13 @@ const workflow = {
 />;
 ```
 
-### Tree: Flat Employee Hierarchy
+---
+
+# 🌳 Tree / Hierarchical Rows
+
+Fully compatible with sorting, filtering, pagination, and row reordering.
+
+## Flat Structure (Manager → Employee)
 
 ```tsx
 type Employee = {
@@ -247,22 +228,9 @@ type Employee = {
 />;
 ```
 
-### Tree: Nested Album -> Tracks
+## Nested Structure (Album → Tracks)
 
 ```tsx
-type Track = {
-  id: string;
-  title: string;
-  duration: string;
-};
-
-type Album = {
-  id: string;
-  title: string;
-  artist: string;
-  tracks: Track[];
-};
-
 <RGGrid
   data={albums}
   columns={columns}
@@ -272,14 +240,18 @@ type Album = {
     defaultExpanded: true,
     indentSize: 16,
   }}
-/>;
+/>
 ```
 
-## Theming
+---
 
-- Force per-instance theme with `theme="light"` or `theme="dark"`.
-- Or use wrapper classes `.rg-theme-light` / `.rg-theme-dark`.
-- Disable built-in switch with `showThemeSwitch={false}` if theme is controlled externally.
+# 🎨 Theming
+
+### Options
+
+- `theme="light"` or `theme="dark"`
+- Wrapper classes: `.rg-theme-light` / `.rg-theme-dark`
+- Disable built-in switch: `showThemeSwitch={false}`
 
 ```tsx
 <div className="rg-theme-dark">
@@ -287,16 +259,16 @@ type Album = {
 </div>
 ```
 
-## Main Exports
+---
+
+# 📦 Main Exports
 
 ```ts
 import { RGGrid, AdvancedTable, DarkLightModeSwitch } from "@rg-grid/rg-grid";
 
 import {
   useFeaturePipeline,
-  useTreeModel,
   useTreeFeaturePlugin,
-  useTreePlugin,
   useFilteringFeaturePlugin,
   useSortingFeaturePlugin,
   useRowReorderFeaturePlugin,
@@ -308,30 +280,41 @@ import {
 
 import type {
   RGGridProps,
-  AdvancedTableProps,
   RGGridHandle,
   Column,
   FeaturePlugin,
-  GridPlugin,
   TreeConfig,
-  TreeMeta,
-  TreeNode,
-  TreePluginApi,
-  CoreRow,
-  ViewRow,
-  GridContext,
-  GridApi,
   Rule,
   AuditLog,
   WorkflowConfig,
 } from "@rg-grid/rg-grid";
 ```
 
-## Notes
+---
 
-- URL sync uses `window.history.replaceState` and stays framework-agnostic.
-- SSR safeguards are in place for browser-only APIs (`window`, `localStorage`).
+# 🛡 SSR & Framework Support
 
-## Support
+- SSR safe (Next.js compatible)
+- No hard dependency on router
+- URL sync uses `window.history.replaceState`
+- Browser APIs guarded (`window`, `localStorage`)
 
-- Fuel development: [Buy me a coffee](https://buymeacoffee.com/rajugundu)
+---
+
+# 💡 Design Principles
+
+- API-first
+- Logic-first
+- Deterministic behavior
+- No wrapper components
+- Plugin extensibility
+- Enterprise-ready
+- Composable features
+
+---
+
+# ☕ Support Development
+
+If RGGrid helps your team:
+
+👉 https://buymeacoffee.com/rajugundu
