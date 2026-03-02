@@ -573,6 +573,30 @@
   font-weight: 400;
 }
 
+/* Protect package icons from host-app global SVG/path styles */
+.rg-grid [data-lucide] {
+  fill: none !important;
+  stroke: currentColor !important;
+  stroke-width: 2 !important;
+  stroke-linecap: round !important;
+  stroke-linejoin: round !important;
+  overflow: visible;
+}
+
+.rg-grid [data-lucide] path,
+.rg-grid [data-lucide] circle,
+.rg-grid [data-lucide] line,
+.rg-grid [data-lucide] polyline,
+.rg-grid [data-lucide] polygon,
+.rg-grid [data-lucide] rect,
+.rg-grid [data-lucide] ellipse {
+  fill: none !important;
+  stroke: currentColor !important;
+  stroke-width: inherit !important;
+  stroke-linecap: inherit !important;
+  stroke-linejoin: inherit !important;
+}
+
 /* Search icon color */
 .rg-grid .rg-search-icon {
   width: 14px !important;
