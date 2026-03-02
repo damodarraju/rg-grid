@@ -10,6 +10,10 @@ export type RowReorderPluginApi = {
   hasCustomOrder: () => boolean;
 };
 
+type RowReorderPluginOptions = {
+  enabled?: boolean;
+};
+
 const toKey = (value: string | number): string => String(value);
 
 const reorderById = (
@@ -55,7 +59,9 @@ const applyRowOrder = <T,>(rows: CoreRow<T>[], orderedIds: string[]): CoreRow<T>
   return orderedRows;
 };
 
-export const useRowReorderFeaturePlugin = <T,>(): FeaturePlugin<T> => {
+export const useRowReorderFeaturePlugin = <T,>({
+  enabled = true,
+}: RowReorderPluginOptions = {}): FeaturePlugin<T> => {
   const [orderedIds, setOrderedIds] = useState<string[]>([]);
   const lastKnownOrderRef = useRef<string[]>([]);
 
@@ -65,11 +71,13 @@ export const useRowReorderFeaturePlugin = <T,>(): FeaturePlugin<T> => {
       priority: FEATURE_PLUGIN_PRIORITY.rowReorder,
       transformRows: (rows: CoreRow<T>[]) => {
         lastKnownOrderRef.current = rows.map((row) => String(row.id));
+        if (!enabled) return rows;
         if (orderedIds.length === 0) return rows;
         return applyRowOrder(rows, orderedIds);
       },
       getPublicApi: (): RowReorderPluginApi => ({
         moveRow: (sourceRowId, targetRowId) => {
+          if (!enabled) return;
           setOrderedIds((prev) =>
             reorderById(
               prev.length > 0 ? prev : lastKnownOrderRef.current,
@@ -79,6 +87,7 @@ export const useRowReorderFeaturePlugin = <T,>(): FeaturePlugin<T> => {
           );
         },
         setRowOrder: (rowIds) => {
+          if (!enabled) return;
           setOrderedIds(rowIds.map((rowId) => String(rowId)));
         },
         clearRowOrder: () => {
@@ -88,6 +97,6 @@ export const useRowReorderFeaturePlugin = <T,>(): FeaturePlugin<T> => {
         hasCustomOrder: () => orderedIds.length > 0,
       }),
     }),
-    [orderedIds],
+    [enabled, orderedIds],
   );
 };

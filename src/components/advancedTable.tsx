@@ -167,6 +167,13 @@ const coerceValue = (raw: string, previous: unknown): unknown => {
 };
 
 type WorkflowTone = "success" | "warning" | "danger" | "info" | "neutral";
+type RuleTooltipTone = "error" | "warn" | "info";
+type RuleTooltipState = {
+  message: string;
+  action: RuleTooltipTone;
+  top: number;
+  left: number;
+};
 
 const formatWorkflowState = (value: string) => {
   if (!value) return "Unassigned";
@@ -210,6 +217,13 @@ const resolveWorkflowTone = (value: string): WorkflowTone => {
     return "info";
   }
   return "neutral";
+};
+
+const resolveRuleTooltipTone = (value: string | undefined): RuleTooltipTone => {
+  if (value === "error" || value === "warn" || value === "info") {
+    return value;
+  }
+  return "info";
 };
 
 // Helper: Get rows per page from localStorage (SSR-safe)
@@ -381,6 +395,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     top: number;
     left: number;
   } | null>(null);
+  const [ruleTooltip, setRuleTooltip] = useState<RuleTooltipState | null>(null);
 
   const storedRowsPerPageRef = useRef<number | "all">(defaultPageSize);
 
@@ -652,7 +667,9 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     enabled: sortable,
     getValue,
   });
-  const rowReorderPlugin = useRowReorderFeaturePlugin<T>();
+  const rowReorderPlugin = useRowReorderFeaturePlugin<T>({
+    enabled: rowReorderable && !sortConfig.key,
+  });
   const paginationPlugin = usePaginationFeaturePlugin<T>({
     enabled: pagination,
     currentPage,
@@ -1161,6 +1178,35 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     cleanupRowDrag();
   };
 
+  const hideRuleTooltip = useCallback(() => {
+    setRuleTooltip(null);
+  }, []);
+
+  const showRuleTooltip = useCallback(
+    (
+      event: React.MouseEvent<HTMLElement>,
+      message: string,
+      action: RuleTooltipTone,
+    ) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const viewportWidth =
+        typeof window !== "undefined" ? window.innerWidth : rect.right + 16;
+      const tooltipWidth = 280;
+      const gutter = 12;
+      const rawLeft = rect.left + window.scrollX;
+      const maxLeft = window.scrollX + viewportWidth - tooltipWidth - gutter;
+      const clampedLeft = Math.max(gutter, Math.min(rawLeft, maxLeft));
+
+      setRuleTooltip({
+        message,
+        action,
+        top: rect.bottom + window.scrollY + 8,
+        left: clampedLeft,
+      });
+    },
+    [],
+  );
+
   const closeWorkflowPopover = useCallback(() => {
     setWorkflowPopover(null);
   }, []);
@@ -1327,6 +1373,27 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [closeWorkflowPopover, workflowPopover]);
+
+  useEffect(() => {
+    if (!ruleTooltip) return;
+    const handleViewportChange = () => hideRuleTooltip();
+
+    if (scrollContainer) {
+      scrollContainer.addEventListener("scroll", handleViewportChange, {
+        passive: true,
+      });
+    }
+    window.addEventListener("scroll", handleViewportChange, { passive: true });
+    window.addEventListener("resize", handleViewportChange);
+
+    return () => {
+      if (scrollContainer) {
+        scrollContainer.removeEventListener("scroll", handleViewportChange);
+      }
+      window.removeEventListener("scroll", handleViewportChange);
+      window.removeEventListener("resize", handleViewportChange);
+    };
+  }, [hideRuleTooltip, ruleTooltip, scrollContainer]);
 
   // Add global drop handler to catch drops outside table
   useEffect(() => {
@@ -1807,8 +1874,32 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                                       : " text-left"
                                 }`}
                                 {...pluginResult.dataAttrs}
-                                onMouseEnter={pluginResult.onMouseEnter}
-                                onMouseLeave={pluginResult.onMouseLeave}
+                                onMouseEnter={(event) => {
+                                  pluginResult.onMouseEnter?.(event);
+                                  const ruleMessage =
+                                    pluginResult.dataAttrs["data-rule-message"];
+                                  if (
+                                    typeof ruleMessage !== "string" ||
+                                    ruleMessage.trim().length === 0
+                                  ) {
+                                    return;
+                                  }
+                                  const ruleAction =
+                                    pluginResult.dataAttrs["data-rule"];
+                                  showRuleTooltip(
+                                    event,
+                                    ruleMessage,
+                                    resolveRuleTooltipTone(
+                                      typeof ruleAction === "string"
+                                        ? ruleAction
+                                        : undefined,
+                                    ),
+                                  );
+                                }}
+                                onMouseLeave={(event) => {
+                                  pluginResult.onMouseLeave?.(event);
+                                  hideRuleTooltip();
+                                }}
                                 onClick={pluginResult.onClick}
                                 onDoubleClick={(e) => {
                                   pluginResult.onDoubleClick?.(e);
@@ -2128,6 +2219,23 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                     </label>
                   ))}
                 </div>
+              </div>
+            </div>,
+            document.body,
+          )}
+        {ruleTooltip &&
+          createPortal(
+            <div className={`rg-grid rg-theme-${theme}`}>
+              <div
+                className={`rg-rule-tooltip rg-rule-tooltip-${ruleTooltip.action}`}
+                style={{
+                  top: `${ruleTooltip.top}px`,
+                  left: `${ruleTooltip.left}px`,
+                }}
+                role="tooltip"
+                aria-live="polite"
+              >
+                {ruleTooltip.message}
               </div>
             </div>,
             document.body,

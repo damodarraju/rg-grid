@@ -284,7 +284,10 @@ type SortingPluginOptions<T> = {
 };
 declare const useSortingFeaturePlugin: <T>({ sortConfig, enabled, getValue, }: SortingPluginOptions<T>) => FeaturePlugin<T>;
 
-declare const useRowReorderFeaturePlugin: <T>() => FeaturePlugin<T>;
+type RowReorderPluginOptions = {
+    enabled?: boolean;
+};
+declare const useRowReorderFeaturePlugin: <T>({ enabled, }?: RowReorderPluginOptions) => FeaturePlugin<T>;
 
 type PageSize = number | "all";
 type PaginationPluginOptions = {
