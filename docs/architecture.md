@@ -120,6 +120,7 @@ FEATURE_PLUGIN_PRIORITY = {
   filtering: 2,
   sorting: 3,
   rowReorder: 4,
+  charts: 4.5,
   pagination: 5,
   rules: 6,
   workflow: 7,
@@ -133,10 +134,11 @@ Execution order:
 2. filtering
 3. sorting
 4. rowReorder
-5. pagination
-6. rules
-7. workflow
-8. audit
+5. charts
+6. pagination
+7. rules
+8. workflow
+9. audit
 
 ### Tree
 
@@ -160,6 +162,12 @@ Execution order:
 
 - Tracks custom order and reorders rows in `transformRows`.
 - Exposes imperative row-order APIs (`moveRow`, `setRowOrder`, `clearRowOrder`).
+
+### Charts
+
+- Captures processed rows after tree/filter/sort/reorder and before pagination.
+- Exposes `generateChartData` API for grouped aggregations (`sum`, `count`, `avg`).
+- Returns structured chart data only (no rendering/DOM coupling).
 
 ### Pagination
 

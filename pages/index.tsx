@@ -1,10 +1,14 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AdvancedTable, {
   Column,
   type RGGridHandle,
 } from "@/components/advancedTable";
 import type { Rule } from "@/hooks/useGridRules";
 import type { AuditLog } from "@/hooks/useAuditTrail";
+import type {
+  ChartData,
+  ChartsPluginApi,
+} from "@/features/charts/useChartsFeaturePlugin";
 
 type Account = {
   id: number;
@@ -1173,6 +1177,350 @@ const AuditTrailSection = ({
     </section>
   );
 };
+
+const CHART_PREVIEW_COLORS = [
+  "#00797D",
+  "#016366",
+  "#001F2A",
+  "#1A5998",
+  "#1C6B50",
+  "#8C601A",
+  "#8C2E2E",
+  "#575757",
+];
+
+const formatCompactValue = (value: number): string => {
+  return new Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
+};
+
+const createChartSignature = (data: ChartData | null): string => {
+  if (!data) return "null";
+  const pointsSignature = data.points
+    .map((point) => `${point.key}:${point.value.toFixed(4)}`)
+    .join("|");
+  return `${data.type}:${data.xKey}:${data.yKey ?? ""}:${data.aggregate}:${data.totalRows}:${pointsSignature}`;
+};
+
+const useChartPreview = (tableId: string, enabled: boolean) => {
+  const tableRef = useRef<RGGridHandle>(null);
+  const [chartData, setChartData] = useState<ChartData | null>(null);
+  const signatureRef = useRef<string>("null");
+
+  const refreshChart = useCallback(() => {
+    const pluginApi = tableRef.current?.getPlugin?.("charts");
+    if (!pluginApi || typeof pluginApi !== "object") return;
+
+    const chartsApi = pluginApi as Partial<ChartsPluginApi>;
+    if (typeof chartsApi.generateDefaultChartData !== "function") return;
+
+    const nextChartData = chartsApi.generateDefaultChartData();
+    const nextSignature = createChartSignature(nextChartData);
+    if (nextSignature === signatureRef.current) return;
+
+    signatureRef.current = nextSignature;
+    setChartData(nextChartData);
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    refreshChart();
+    const intervalId = window.setInterval(refreshChart, 700);
+    return () => window.clearInterval(intervalId);
+  }, [enabled, refreshChart]);
+
+  return {
+    tableId,
+    tableRef,
+    chartData,
+    refreshChart,
+  };
+};
+
+type ChartPreviewPanelProps = {
+  tableId: string;
+  theme: "light" | "dark";
+  title: string;
+  subtitle: string;
+  data: ChartData | null;
+  onRefresh: () => void;
+};
+
+const ChartPreviewPanel = ({
+  tableId,
+  theme,
+  title,
+  subtitle,
+  data,
+  onRefresh,
+}: ChartPreviewPanelProps) => {
+  const points = data?.points ?? [];
+  const maxValue = Math.max(...points.map((point) => point.value), 0);
+  const chartType = data?.type ?? "bar";
+
+  const pieTotal = points.reduce((sum, point) => sum + point.value, 0);
+  let consumed = 0;
+  const pieGradient =
+    pieTotal > 0
+      ? `conic-gradient(${points
+          .map((point, index) => {
+            const start = (consumed / pieTotal) * 360;
+            consumed += point.value;
+            const end = (consumed / pieTotal) * 360;
+            return `${CHART_PREVIEW_COLORS[index % CHART_PREVIEW_COLORS.length]} ${start}deg ${end}deg`;
+          })
+          .join(", ")})`
+      : "conic-gradient(#e2e8f0 0deg 360deg)";
+
+  const lineWidth = 480;
+  const lineHeight = 140;
+  const linePadding = 16;
+  const lineValues = points.map((point) => point.value);
+  const lineMin = lineValues.length > 0 ? Math.min(...lineValues) : 0;
+  const lineMax = lineValues.length > 0 ? Math.max(...lineValues) : 0;
+  const lineRange = lineMax - lineMin || 1;
+  const lineX = (index: number) => {
+    if (points.length <= 1) return lineWidth / 2;
+    return (
+      linePadding +
+      (index / (points.length - 1)) * (lineWidth - linePadding * 2)
+    );
+  };
+  const lineY = (value: number) => {
+    return (
+      lineHeight -
+      linePadding -
+      ((value - lineMin) / lineRange) * (lineHeight - linePadding * 2)
+    );
+  };
+  const polylinePoints = points
+    .map((point, index) => `${lineX(index)},${lineY(point.value)}`)
+    .join(" ");
+  const isDark = theme === "dark";
+
+  return (
+    <div
+      id={`${tableId}-chart-preview`}
+      data-chart-table-id={tableId}
+      className={`overflow-hidden rounded-lg border px-3 py-2.5 space-y-2 ${
+        isDark
+          ? "border-slate-700 bg-slate-900"
+          : "border-grey-100 bg-white-100"
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3
+            className={`text-xs font-semibold ${
+              isDark ? "text-slate-100" : "text-dark-300"
+            }`}
+          >
+            {title}
+          </h3>
+          <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-grey-300"}`}>
+            {subtitle}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onRefresh}
+          className={`text-[11px] leading-none px-2 py-1 rounded-md border ${
+            isDark
+              ? "border-slate-700 bg-slate-800 text-slate-300 hover:text-slate-100"
+              : "border-grey-100 bg-white-150 text-grey-300 hover:text-dark-200"
+          }`}
+        >
+          Refresh
+        </button>
+      </div>
+
+      {data && (
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+          <span className="inline-flex items-center rounded px-1.5 py-0.5 bg-primary-100 text-primary-500">
+            {data.type.toUpperCase()}
+          </span>
+          <span
+            className={`inline-flex items-center rounded px-1.5 py-0.5 ${
+              isDark
+                ? "bg-slate-800 text-slate-300"
+                : "bg-white-200 text-grey-300"
+            }`}
+          >
+            {data.aggregate.toUpperCase()}
+          </span>
+          <span
+            className={`inline-flex items-center rounded px-1.5 py-0.5 ${
+              isDark
+                ? "bg-slate-800 text-slate-300"
+                : "bg-white-200 text-grey-300"
+            }`}
+          >
+            {data.totalRows} rows
+          </span>
+        </div>
+      )}
+
+      {!data ? (
+        <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-grey-300"}`}>
+          Chart plugin not available yet.
+        </p>
+      ) : points.length === 0 ? (
+        <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-grey-300"}`}>
+          No rows in current processed dataset.
+        </p>
+      ) : chartType === "pie" ? (
+        <div className="grid gap-2 md:grid-cols-[108px_1fr] items-center">
+          <div className="flex items-center justify-center">
+            <div
+              className={`h-24 w-24 rounded-full border ${
+                isDark ? "border-slate-700" : "border-grey-100"
+              }`}
+              style={{ background: pieGradient }}
+              aria-label={`pie-chart-preview-${tableId}`}
+            />
+          </div>
+          <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
+            {points.map((point, index) => (
+              <div
+                key={`${tableId}-pie-${point.key}`}
+                className="grid grid-cols-[auto_1fr_auto] items-center gap-1.5 text-[11px]"
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{
+                    backgroundColor:
+                      CHART_PREVIEW_COLORS[index % CHART_PREVIEW_COLORS.length],
+                  }}
+                />
+                <span
+                  className={`truncate ${
+                    isDark ? "text-slate-100" : "text-dark-300"
+                  }`}
+                >
+                  {point.label}
+                </span>
+                <span className={`${isDark ? "text-slate-400" : "text-grey-300"}`}>
+                  {formatCompactValue(point.value)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : chartType === "line" ? (
+        <div className="space-y-2">
+          <div className="w-full overflow-x-auto">
+            <svg
+              viewBox={`0 0 ${lineWidth} ${lineHeight}`}
+              className="w-full min-w-[260px] h-28"
+              role="img"
+              aria-label="line-chart-preview"
+            >
+              <rect
+                x={0}
+                y={0}
+                width={lineWidth}
+                height={lineHeight}
+                fill="transparent"
+              />
+              <polyline
+                points={polylinePoints}
+                fill="none"
+                stroke={CHART_PREVIEW_COLORS[0]}
+                strokeWidth={2.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {points.map((point, index) => (
+                <circle
+                  key={`${tableId}-line-dot-${point.key}`}
+                  cx={lineX(index)}
+                  cy={lineY(point.value)}
+                  r={3.5}
+                  fill={CHART_PREVIEW_COLORS[index % CHART_PREVIEW_COLORS.length]}
+                />
+              ))}
+            </svg>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-1.5">
+            {points.map((point) => (
+              <div
+                key={`${tableId}-line-card-${point.key}`}
+                className={`rounded px-1.5 py-1 border ${
+                  isDark
+                    ? "bg-slate-950 border-slate-800"
+                    : "bg-white-150 border-grey-100"
+                }`}
+              >
+                <p
+                  className={`text-[10px] truncate ${
+                    isDark ? "text-slate-400" : "text-grey-300"
+                  }`}
+                >
+                  {point.label}
+                </p>
+                <p
+                  className={`text-[11px] font-medium ${
+                    isDark ? "text-slate-100" : "text-dark-300"
+                  }`}
+                >
+                  {formatCompactValue(point.value)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+          {points.map((point, index) => {
+            const widthPercent =
+              maxValue > 0 ? Math.max((point.value / maxValue) * 100, 4) : 0;
+
+            return (
+              <div
+                key={`${tableId}-bar-${point.key}`}
+                className="grid grid-cols-[92px_1fr_auto] items-center gap-2"
+              >
+                <span
+                  className={`text-[11px] truncate ${
+                    isDark ? "text-slate-100" : "text-dark-300"
+                  }`}
+                >
+                  {point.label}
+                </span>
+                <div
+                  className={`h-2 rounded-full overflow-hidden ${
+                    isDark ? "bg-slate-800" : "bg-grey-100"
+                  }`}
+                >
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${widthPercent}%`,
+                      backgroundColor:
+                        CHART_PREVIEW_COLORS[index % CHART_PREVIEW_COLORS.length],
+                    }}
+                  />
+                </div>
+                <span className={`text-[11px] ${isDark ? "text-slate-400" : "text-grey-300"}`}>
+                  {formatCompactValue(point.value)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {data && (
+        <p className={`text-[10px] ${isDark ? "text-slate-400" : "text-grey-300"}`}>
+          {data.type.toUpperCase()} • {data.aggregate.toUpperCase()} • {data.totalRows}{" "}
+          processed rows
+        </p>
+      )}
+    </div>
+  );
+};
 const EDITABLE_COLUMNS: Column<Account>[] = BASE_COLUMNS.map((col) => {
   const key = String(col.key);
   return EDITABLE_KEYS.has(key) ? { ...col, editable: true } : col;
@@ -1518,6 +1866,37 @@ export default function Home() {
   const [accordionMode, setAccordionMode] = useState<"single" | "multiple">(
     "multiple",
   );
+  const [showAccountsChartPanel, setShowAccountsChartPanel] = useState(true);
+  const [showOrgChartPanel, setShowOrgChartPanel] = useState(true);
+  const [showPlanChartPanel, setShowPlanChartPanel] = useState(true);
+  const [accountsChartTheme, setAccountsChartTheme] = useState<"light" | "dark">(
+    "light",
+  );
+  const [orgChartTheme, setOrgChartTheme] = useState<"light" | "dark">("light");
+  const [planChartTheme, setPlanChartTheme] = useState<"light" | "dark">("light");
+  const {
+    tableId: accountsChartTableId,
+    tableRef: accountsChartTableRef,
+    chartData: accountsChartData,
+    refreshChart: refreshAccountsChart,
+  } = useChartPreview("accounts-all-features", showAccountsChartPanel);
+  const {
+    tableId: orgChartTableId,
+    tableRef: orgChartTableRef,
+    chartData: orgChartData,
+    refreshChart: refreshOrgChart,
+  } = useChartPreview("org-all-features", showOrgChartPanel);
+  const {
+    tableId: planChartTableId,
+    tableRef: planChartTableRef,
+    chartData: planChartData,
+    refreshChart: refreshPlanChart,
+  } = useChartPreview("plan-all-features", showPlanChartPanel);
+
+  useEffect(() => {
+    if (!showOrgChartPanel) return;
+    refreshOrgChart();
+  }, [accordionMode, refreshOrgChart, showOrgChartPanel]);
 
   return (
     <main className="p-8 min-h-screen bg-white-150 dark:bg-slate-950 transition-colors duration-200">
@@ -1735,6 +2114,195 @@ export default function Home() {
               expansionMode: accordionMode,
             }}
             defaultPageSize={10}
+            pagination
+            sortable
+            resizable
+            rowReorderable={false}
+          />
+        </section>
+
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+              All New Features: Accounts + Rules + Audit + Charts (Bar)
+            </h2>
+            <p className="text-xs text-grey-300 dark:text-slate-400">
+              Full account stack with editable cells, rules, audit history, and
+              chart-ready grouped sums by region.
+            </p>
+          </div>
+          <AdvancedTable<Account>
+            ref={accountsChartTableRef}
+            onThemeChange={setAccountsChartTheme}
+            data={SAMPLE_DATA}
+            columns={EDITABLE_COLUMNS}
+            rules={RULES}
+            audit={{ enabled: true, getUser: () => "growth-ops@rggrid.com" }}
+            editable
+            showRecentEdits
+            searchRightSideElement={
+              <button
+                type="button"
+                onClick={() => setShowAccountsChartPanel((previous) => !previous)}
+                className={`px-2.5 py-1 text-[11px] rounded-md border transition-colors ${
+                  showAccountsChartPanel
+                    ? "border-primary-300 bg-primary-100 text-primary-500"
+                    : "border-grey-100 dark:border-slate-700 bg-white-150 dark:bg-slate-800 text-grey-300 dark:text-slate-300"
+                }`}
+              >
+                {showAccountsChartPanel ? "Hide Chart" : "Show Chart"}
+              </button>
+            }
+            tableRightSideElement={
+              showAccountsChartPanel ? (
+                <ChartPreviewPanel
+                  tableId={accountsChartTableId}
+                  theme={accountsChartTheme}
+                  title="Chart Preview: Region vs MRR"
+                  subtitle="Grouped by region using SUM(mrr) from processed rows."
+                  data={accountsChartData}
+                  onRefresh={refreshAccountsChart}
+                />
+              ) : undefined
+            }
+            charts={{
+              enabled: true,
+              defaultChart: {
+                type: "bar",
+                xKey: "region",
+                yKey: "mrr",
+                aggregate: "sum",
+              },
+            }}
+            defaultPageSize={8}
+            pagination
+            sortable
+            resizable
+            rowReorderable={false}
+          />
+        </section>
+
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+              All New Features: Org Accordion + Workflow + Charts (Line)
+            </h2>
+            <p className="text-xs text-grey-300 dark:text-slate-400">
+              Uses the selected accordion mode above with tree flattening,
+              workflow transitions, rules, audit, and average budget trend data.
+            </p>
+          </div>
+          <AdvancedTable<OrgMember>
+            ref={orgChartTableRef}
+            onThemeChange={setOrgChartTheme}
+            key={`org-all-features-${accordionMode}`}
+            data={ORG_DATA}
+            columns={ORG_COLUMNS}
+            getRowId={(row) => row.id}
+            tree={{
+              getId: (row) => row.id,
+              getParentId: (row) => row.managerId,
+              defaultExpanded: false,
+              indentSize: 18,
+              expansionMode: accordionMode,
+            }}
+            rules={ORG_RULES}
+            workflow={ORG_WORKFLOW_CONFIG}
+            audit={{ enabled: true, getUser: () => "org-admin@rggrid.com" }}
+            editable
+            showRecentEdits
+            searchRightSideElement={
+              <button
+                type="button"
+                onClick={() => setShowOrgChartPanel((previous) => !previous)}
+                className={`px-2.5 py-1 text-[11px] rounded-md border transition-colors ${
+                  showOrgChartPanel
+                    ? "border-primary-300 bg-primary-100 text-primary-500"
+                    : "border-grey-100 dark:border-slate-700 bg-white-150 dark:bg-slate-800 text-grey-300 dark:text-slate-300"
+                }`}
+              >
+                {showOrgChartPanel ? "Hide Chart" : "Show Chart"}
+              </button>
+            }
+            tableRightSideElement={
+              showOrgChartPanel ? (
+                <ChartPreviewPanel
+                  tableId={orgChartTableId}
+                  theme={orgChartTheme}
+                  title="Chart Preview: Department Budget Trend"
+                  subtitle="Grouped by department using AVG(budget) from tree-filtered rows."
+                  data={orgChartData}
+                  onRefresh={refreshOrgChart}
+                />
+              ) : undefined
+            }
+            charts={{
+              enabled: true,
+              defaultChart: {
+                type: "line",
+                xKey: "department",
+                yKey: "budget",
+                aggregate: "avg",
+              },
+            }}
+            defaultPageSize={10}
+            pagination
+            sortable
+            resizable
+            rowReorderable={false}
+          />
+        </section>
+
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+              All New Features: Plan Distribution + Charts (Pie)
+            </h2>
+            <p className="text-xs text-grey-300 dark:text-slate-400">
+              Pie chart configuration for grouped counts by plan, with
+              filtering, sorting, pagination, and rule validation enabled.
+            </p>
+          </div>
+          <AdvancedTable<Account>
+            ref={planChartTableRef}
+            onThemeChange={setPlanChartTheme}
+            data={SAMPLE_DATA}
+            columns={BASE_COLUMNS}
+            rules={RULES}
+            searchRightSideElement={
+              <button
+                type="button"
+                onClick={() => setShowPlanChartPanel((previous) => !previous)}
+                className={`px-2.5 py-1 text-[11px] rounded-md border transition-colors ${
+                  showPlanChartPanel
+                    ? "border-primary-300 bg-primary-100 text-primary-500"
+                    : "border-grey-100 dark:border-slate-700 bg-white-150 dark:bg-slate-800 text-grey-300 dark:text-slate-300"
+                }`}
+              >
+                {showPlanChartPanel ? "Hide Chart" : "Show Chart"}
+              </button>
+            }
+            tableRightSideElement={
+              showPlanChartPanel ? (
+                <ChartPreviewPanel
+                  tableId={planChartTableId}
+                  theme={planChartTheme}
+                  title="Chart Preview: Plan Distribution"
+                  subtitle="Grouped by plan using COUNT(*) from the current processed dataset."
+                  data={planChartData}
+                  onRefresh={refreshPlanChart}
+                />
+              ) : undefined
+            }
+            charts={{
+              enabled: true,
+              defaultChart: {
+                type: "pie",
+                xKey: "plan",
+                aggregate: "count",
+              },
+            }}
+            defaultPageSize={8}
             pagination
             sortable
             resizable

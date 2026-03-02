@@ -60,10 +60,22 @@ export { useFilteringFeaturePlugin } from "./features/filtering/useFilteringFeat
 export { useSortingFeaturePlugin } from "./features/sorting/useSortingFeaturePlugin";
 export { useRowReorderFeaturePlugin } from "./features/reorder/useRowReorderFeaturePlugin";
 export { usePaginationFeaturePlugin } from "./features/pagination/usePaginationFeaturePlugin";
+export {
+  useChartsFeaturePlugin,
+  type ChartAggregate,
+  type ChartData,
+  type ChartDataRequest,
+  type ChartPoint,
+  type ChartType,
+  type ChartsConfig,
+  type ChartsPluginApi,
+  type ServerAggregationConfig,
+} from "./features/charts/useChartsFeaturePlugin";
 export { useTreePlugin } from "./plugins/treePlugin";
 export { useRulesPlugin } from "./plugins/rulesPlugin";
 export { useAuditPlugin } from "./plugins/auditPlugin";
 export { useWorkflowPlugin } from "./plugins/workflowPlugin";
+export { useChartsPlugin } from "./plugins/chartsPlugin";
 
 // ─── Legacy aliases (backward compatible) ────────────────────────────────────
 export { default as AdvancedTable } from "./components/advancedTable";

@@ -38,6 +38,10 @@ import {
 } from "../features/sorting/useSortingFeaturePlugin";
 import { usePaginationFeaturePlugin } from "../features/pagination/usePaginationFeaturePlugin";
 import {
+  useChartsFeaturePlugin,
+  type ChartsConfig,
+} from "../features/charts/useChartsFeaturePlugin";
+import {
   useRowReorderFeaturePlugin,
   type RowReorderPluginApi,
 } from "../features/reorder/useRowReorderFeaturePlugin";
@@ -84,11 +88,14 @@ export type AdvancedTableProps<T> = {
   data: T[];
   columns: Column<T>[];
   theme?: "light" | "dark";
+  onThemeChange?: (theme: "light" | "dark") => void;
+  tableRightSideElement?: ReactElement;
   audit?: AuditConfig;
   onAuditLog?: (log: AuditLog) => void;
   onAuditLogsChange?: (logs: AuditLog[]) => void;
   editable?: boolean;
   showRecentEdits?: boolean;
+  charts?: ChartsConfig;
   rules?: Rule<T>[];
   workflow?: WorkflowConfig<T>;
   onStateChange?: (row: T, newState: string) => void;
@@ -268,11 +275,14 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     data = [],
     columns = [],
     theme: themeProp,
+    onThemeChange,
+    tableRightSideElement,
     audit,
     onAuditLog,
     onAuditLogsChange,
     editable = false,
     showRecentEdits = false,
+    charts,
     rules,
     workflow,
     onStateChange,
@@ -334,6 +344,11 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       // matchMedia may not be available — fall back to light
     }
   }, [showThemeSwitch, themeProp]);
+
+  useEffect(() => {
+    const resolvedTheme = themeProp ?? theme;
+    onThemeChange?.(resolvedTheme);
+  }, [onThemeChange, theme, themeProp]);
 
   // Framework-agnostic readiness flag — resolves after first client paint
   const [isRouterReady, setIsRouterReady] = useState(false);
@@ -683,6 +698,13 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   const rowReorderPlugin = useRowReorderFeaturePlugin<T>({
     enabled: rowReorderable && !sortConfig.key && !treeEnabled,
   });
+  const chartsEnabled = charts?.enabled ?? Boolean(charts?.defaultChart);
+  const chartsPlugin = useChartsFeaturePlugin<T>({
+    enabled: chartsEnabled,
+    defaultChart: charts?.defaultChart,
+    serverAggregation: charts?.serverAggregation,
+    getValue,
+  });
   const paginationPlugin = usePaginationFeaturePlugin<T>({
     enabled: pagination,
     currentPage,
@@ -711,6 +733,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       filteringPlugin,
       sortingPlugin,
       rowReorderPlugin,
+      ...(chartsEnabled ? [chartsPlugin] : []),
       paginationPlugin,
       rulesPlugin,
       workflowPlugin,
@@ -721,6 +744,8 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       filteringPlugin,
       sortingPlugin,
       rowReorderPlugin,
+      chartsEnabled,
+      chartsPlugin,
       paginationPlugin,
       rulesPlugin,
       workflowPlugin,
@@ -1538,22 +1563,30 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
           </div>
         )}
 
-        {/* Table Card: table + pagination unified */}
-        <div className="rounded-xl border border-grey-100 shadow-sm overflow-hidden bg-[var(--rg-bg-surface)]">
-          <div
-            ref={tableRef}
-            className="w-full relative overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--rg-bg-surface)]"
-            style={{
-              maxHeight: resolvedMaxBodyHeight,
-              WebkitOverflowScrolling: "touch",
-              touchAction: "pan-y",
-            }}
-          >
-            <div
-              className="w-full max-w-full overflow-x-auto overscroll-x-contain touch-pan-x"
-              style={{ WebkitOverflowScrolling: "touch" }}
-            >
-              <table className="table-fixed min-w-full w-max sm:w-full">
+        <div
+          className={
+            tableRightSideElement
+              ? "flex flex-col md:flex-row md:items-start md:gap-4"
+              : undefined
+          }
+        >
+          <div className={tableRightSideElement ? "min-w-0 flex-1" : "min-w-0"}>
+            {/* Table Card: table + pagination unified */}
+            <div className="rounded-xl border border-grey-100 shadow-sm overflow-hidden bg-[var(--rg-bg-surface)]">
+              <div
+                ref={tableRef}
+                className="w-full relative overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--rg-bg-surface)]"
+                style={{
+                  maxHeight: resolvedMaxBodyHeight,
+                  WebkitOverflowScrolling: "touch",
+                  touchAction: "pan-y",
+                }}
+              >
+                <div
+                  className="w-full max-w-full overflow-x-auto overscroll-x-contain touch-pan-x"
+                  style={{ WebkitOverflowScrolling: "touch" }}
+                >
+                  <table className="table-fixed min-w-full w-max sm:w-full">
                 <colgroup>
                   {showRowHandle && (
                     <col
@@ -2139,110 +2172,117 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                     </tr>
                   )}
                 </tbody>
-              </table>
-            </div>
-          </div>
+                  </table>
+                </div>
+              </div>
 
-          {/* Pagination */}
-          {pagination && (
-            <div className="bg-white border-t border-grey-100 px-3 sm:px-5 py-3 flex flex-col sm:flex-row sm:justify-end items-start sm:items-center gap-3 sm:gap-6">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] sm:text-xs text-grey-300 font-medium">
-                  Rows per page
-                </span>
-                <RowsPerPageDropdown
-                  value={rowsPerPage}
-                  totalRows={totalRowCount}
-                  storageKey={storageKey}
-                  onChange={(val) => {
-                    isUserAction.current = true;
-                    setRowsPerPage(val);
-                    setCurrentPage(1);
-                  }}
-                />
-              </div>
-              <div className="text-[11px] sm:text-xs text-grey-300 font-medium tabular-nums">
-                {totalRowCount > 0
-                  ? rowsPerPage === "all"
-                    ? `All ${totalRowCount} results`
-                    : `${startIndex + 1}–${Math.max(endIndex + 1, 0)} of ${totalRowCount}`
-                  : "0 results"}
-              </div>
-              {rowsPerPage !== "all" && (
-                <div className="flex items-center gap-1">
-                  <PrimaryButton
-                    disabled={currentPageDisplay <= 1}
-                    onClick={() => handlePageChange(1)}
-                    className="!px-2 !py-1.5"
-                    icon={<ChevronsLeft size={15} />}
-                    text=""
-                  />
-                  <PrimaryButton
-                    disabled={currentPageDisplay <= 1}
-                    onClick={() => handlePageChange((p) => p - 1)}
-                    className="!px-2 !py-1.5"
-                    icon={<ChevronLeft size={15} />}
-                    text=""
-                  />
-                  <span className="text-[11px] sm:text-xs text-dark-200 font-medium px-2 tabular-nums">
-                    {currentPageDisplay} / {pageCount}
-                  </span>
-                  <PrimaryButton
-                    disabled={currentPageDisplay >= pageCount}
-                    onClick={() => handlePageChange((p) => p + 1)}
-                    className="!px-2 !py-1.5"
-                    icon={<ChevronRight size={15} />}
-                    text=""
-                  />
-                  <PrimaryButton
-                    disabled={currentPageDisplay >= pageCount}
-                    onClick={() => {
-                      const maxPage = pageCount || 1;
-                      handlePageChange(maxPage);
-                    }}
-                    className="!px-2 !py-1.5"
-                    icon={<ChevronsRight size={15} />}
-                    text=""
-                  />
+              {/* Pagination */}
+              {pagination && (
+                <div className="bg-white border-t border-grey-100 px-3 sm:px-5 py-3 flex flex-col sm:flex-row sm:justify-end items-start sm:items-center gap-3 sm:gap-6">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] sm:text-xs text-grey-300 font-medium">
+                      Rows per page
+                    </span>
+                    <RowsPerPageDropdown
+                      value={rowsPerPage}
+                      totalRows={totalRowCount}
+                      storageKey={storageKey}
+                      onChange={(val) => {
+                        isUserAction.current = true;
+                        setRowsPerPage(val);
+                        setCurrentPage(1);
+                      }}
+                    />
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-grey-300 font-medium tabular-nums">
+                    {totalRowCount > 0
+                      ? rowsPerPage === "all"
+                        ? `All ${totalRowCount} results`
+                        : `${startIndex + 1}–${Math.max(endIndex + 1, 0)} of ${totalRowCount}`
+                      : "0 results"}
+                  </div>
+                  {rowsPerPage !== "all" && (
+                    <div className="flex items-center gap-1">
+                      <PrimaryButton
+                        disabled={currentPageDisplay <= 1}
+                        onClick={() => handlePageChange(1)}
+                        className="!px-2 !py-1.5"
+                        icon={<ChevronsLeft size={15} />}
+                        text=""
+                      />
+                      <PrimaryButton
+                        disabled={currentPageDisplay <= 1}
+                        onClick={() => handlePageChange((p) => p - 1)}
+                        className="!px-2 !py-1.5"
+                        icon={<ChevronLeft size={15} />}
+                        text=""
+                      />
+                      <span className="text-[11px] sm:text-xs text-dark-200 font-medium px-2 tabular-nums">
+                        {currentPageDisplay} / {pageCount}
+                      </span>
+                      <PrimaryButton
+                        disabled={currentPageDisplay >= pageCount}
+                        onClick={() => handlePageChange((p) => p + 1)}
+                        className="!px-2 !py-1.5"
+                        icon={<ChevronRight size={15} />}
+                        text=""
+                      />
+                      <PrimaryButton
+                        disabled={currentPageDisplay >= pageCount}
+                        onClick={() => {
+                          const maxPage = pageCount || 1;
+                          handlePageChange(maxPage);
+                        }}
+                        className="!px-2 !py-1.5"
+                        icon={<ChevronsRight size={15} />}
+                        text=""
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-          )}
-        </div>
-        {pluginBelow.map((node, index) =>
-          node ? (
-            <React.Fragment key={`rg-below-${index}`}>{node}</React.Fragment>
-          ) : null,
-        )}
-        {showRecentEdits && (audit?.enabled ?? false) && (
-          <div className="mt-4 rounded-xl border border-grey-100 bg-white-200 p-4">
-            <div className="text-xs font-semibold text-grey-300 uppercase tracking-wider">
-              Recent edits
-            </div>
-            {recentAuditLogs.length === 0 ? (
-              <p className="text-xs text-grey-300 mt-2">
-                No edits yet. Double-click an editable cell to record a change.
-              </p>
-            ) : (
-              <div className="mt-2 space-y-2">
-                {recentAuditLogs.map((log, index) => (
-                  <div
-                    key={`${log.rowId}-${log.column}-${log.timestamp}-${index}`}
-                    className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs text-grey-300"
-                  >
-                    <span className="text-dark-200">
-                      {log.user ?? "unknown"} edited {log.column} on #
-                      {log.rowId}
-                    </span>
-                    <span className="text-grey-200">
-                      {String(log.oldValue)} → {String(log.newValue)}
-                    </span>
+            {pluginBelow.map((node, index) =>
+              node ? (
+                <React.Fragment key={`rg-below-${index}`}>{node}</React.Fragment>
+              ) : null,
+            )}
+            {showRecentEdits && (audit?.enabled ?? false) && (
+              <div className="mt-4 rounded-xl border border-grey-100 bg-white-200 p-4">
+                <div className="text-xs font-semibold text-grey-300 uppercase tracking-wider">
+                  Recent edits
+                </div>
+                {recentAuditLogs.length === 0 ? (
+                  <p className="text-xs text-grey-300 mt-2">
+                    No edits yet. Double-click an editable cell to record a change.
+                  </p>
+                ) : (
+                  <div className="mt-2 space-y-2">
+                    {recentAuditLogs.map((log, index) => (
+                      <div
+                        key={`${log.rowId}-${log.column}-${log.timestamp}-${index}`}
+                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs text-grey-300"
+                      >
+                        <span className="text-dark-200">
+                          {log.user ?? "unknown"} edited {log.column} on #
+                          {log.rowId}
+                        </span>
+                        <span className="text-grey-200">
+                          {String(log.oldValue)} → {String(log.newValue)}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
             )}
           </div>
-        )}
+          {tableRightSideElement ? (
+            <div className="min-w-0 md:w-[320px] md:flex-none">
+              {tableRightSideElement}
+            </div>
+          ) : null}
+        </div>
         {/* Filter Popover — rendered via portal; wrapped in .rg-grid to keep scoped styles */}
         {openFilterCol &&
           createPortal(

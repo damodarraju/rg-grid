@@ -85,6 +85,57 @@ type LegacyGridPlugin<T> = {
 };
 type GridPlugin<T> = FeaturePlugin<T> | LegacyGridPlugin<T>;
 
+type ChartType = "bar" | "line" | "pie";
+type ChartAggregate = "sum" | "count" | "avg";
+type ChartDataRequest = {
+    type: ChartType;
+    xKey: string;
+    yKey?: string;
+    aggregate?: ChartAggregate;
+};
+type ChartPoint = {
+    key: string;
+    label: string;
+    value: number;
+    count: number;
+    sum: number;
+    avg: number;
+};
+type ChartData = {
+    type: ChartType;
+    xKey: string;
+    yKey?: string;
+    aggregate: ChartAggregate;
+    totalRows: number;
+    points: ChartPoint[];
+};
+type ServerAggregationConfig = {
+    endpoint: string;
+    method?: "GET" | "POST";
+    headers?: Record<string, string>;
+    fetcher?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    mapResponse?: (payload: unknown, request: ChartDataRequest & {
+        aggregate: ChartAggregate;
+    }) => ChartData;
+};
+type ChartsConfig = {
+    enabled?: boolean;
+    defaultChart?: ChartDataRequest;
+    serverAggregation?: ServerAggregationConfig;
+};
+type ChartsPluginApi = {
+    generateChartData: (config: ChartDataRequest) => ChartData;
+    generateDefaultChartData: () => ChartData | null;
+    generateChartDataAsync: (config: ChartDataRequest) => Promise<ChartData>;
+};
+type ChartsPluginOptions<T> = {
+    enabled?: boolean;
+    defaultChart?: ChartDataRequest;
+    getValue?: (row: T, columnKey: string) => unknown;
+    serverAggregation?: ServerAggregationConfig;
+};
+declare const useChartsFeaturePlugin: <T>({ enabled, defaultChart, getValue, serverAggregation, }: ChartsPluginOptions<T>) => FeaturePlugin<T>;
+
 type TreeRowId = string | number;
 type TreeConfig<T> = {
     getId?: (row: T) => TreeRowId;
@@ -217,11 +268,14 @@ type AdvancedTableProps<T> = {
     data: T[];
     columns: Column<T>[];
     theme?: "light" | "dark";
+    onThemeChange?: (theme: "light" | "dark") => void;
+    tableRightSideElement?: ReactElement;
     audit?: AuditConfig;
     onAuditLog?: (log: AuditLog) => void;
     onAuditLogsChange?: (logs: AuditLog[]) => void;
     editable?: boolean;
     showRecentEdits?: boolean;
+    charts?: ChartsConfig;
     rules?: Rule<T>[];
     workflow?: WorkflowConfig<T>;
     onStateChange?: (row: T, newState: string) => void;
@@ -294,6 +348,7 @@ declare const FEATURE_PLUGIN_PRIORITY: {
     readonly filtering: 2;
     readonly sorting: 3;
     readonly rowReorder: 4;
+    readonly charts: 4.5;
     readonly pagination: 5;
     readonly rules: 6;
     readonly workflow: 7;
@@ -370,4 +425,4 @@ type WorkflowFeaturePluginOptions<T> = {
 };
 declare const useWorkflowFeaturePlugin: <T>({ workflow, onStateChange, getValue, }: WorkflowFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
-export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GridApi, type GridContext, type GridPlugin, type GridPluginHooks, type GridRulesState, type LegacyGridPlugin, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin };
+export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type ChartAggregate, type ChartData, type ChartDataRequest, type ChartPoint, type ChartType, type ChartsConfig, type ChartsPluginApi, type Column, type CoreRow, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GridApi, type GridContext, type GridPlugin, type GridPluginHooks, type GridRulesState, type LegacyGridPlugin, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type ServerAggregationConfig, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useChartsFeaturePlugin, useChartsFeaturePlugin as useChartsPlugin, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin };

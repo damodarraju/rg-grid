@@ -3,6 +3,7 @@ export const FEATURE_PLUGIN_PRIORITY = {
   filtering: 2,
   sorting: 3,
   rowReorder: 4,
+  charts: 4.5,
   pagination: 5,
   rules: 6,
   workflow: 7,

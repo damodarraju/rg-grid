@@ -77,6 +77,7 @@ export default function Page() {
 - Pagination
 - Column resizing + column reordering
 - Row reordering
+- Integrated chart data API (bar / line / pie)
 - URL state sync (`page`, `pageSize`)
 - Rules engine (sync + async)
 - Audit trail
@@ -165,6 +166,45 @@ const workflow = {
 />;
 ```
 
+### Integrated Charts (API-first)
+
+```tsx
+import { useMemo, useRef } from "react";
+import { RGGrid } from "@rg-grid/rg-grid";
+import type { RGGridHandle, ChartData } from "@rg-grid/rg-grid";
+
+const gridRef = useRef<RGGridHandle>(null);
+
+<RGGrid
+  ref={gridRef}
+  data={data}
+  columns={columns}
+  charts={{
+    enabled: true,
+    defaultChart: {
+      type: "bar",
+      xKey: "region",
+      yKey: "mrr",
+      aggregate: "sum",
+    },
+  }}
+/>;
+
+const chartData: ChartData | null = useMemo(() => {
+  const chartsApi = gridRef.current?.getPlugin?.("charts");
+  if (!chartsApi || typeof chartsApi.generateChartData !== "function") {
+    return null;
+  }
+
+  return chartsApi.generateChartData({
+    type: "line",
+    xKey: "region",
+    yKey: "mrr",
+    aggregate: "avg",
+  });
+}, [data]);
+```
+
 ### Tree: Flat Employee Hierarchy
 
 ```tsx
@@ -239,10 +279,12 @@ import {
   useFilteringFeaturePlugin,
   useSortingFeaturePlugin,
   useRowReorderFeaturePlugin,
+  useChartsFeaturePlugin,
   usePaginationFeaturePlugin,
   useRulesPlugin,
   useAuditPlugin,
   useWorkflowPlugin,
+  useChartsPlugin,
 } from "@rg-grid/rg-grid";
 
 import type {
@@ -263,6 +305,9 @@ import type {
   Rule,
   AuditLog,
   WorkflowConfig,
+  ChartData,
+  ChartDataRequest,
+  ChartsPluginApi,
 } from "@rg-grid/rg-grid";
 ```
 
