@@ -142,6 +142,67 @@ const auditApi = gridRef.current?.getPlugin?.("audit");
 const sameLogs = auditApi?.getAuditLogs?.() ?? [];
 ```
 
+### Custom Cell Render (Derived Status)
+
+```tsx
+type Appointment = {
+  id: number;
+  name: string;
+  date: string;
+  isCompleted: boolean;
+};
+
+const columns: Column<Appointment>[] = [
+  { key: "name", label: "Patient Name" },
+  { key: "date", label: "Date" },
+  {
+    key: "isCompleted",
+    label: "Status",
+    render: (_value, row) => (row.isCompleted ? "Completed" : "Pending"),
+  },
+];
+```
+
+If you want editable workflow transitions, point `workflow.column` to a real state field in the grid data (for example `status`), then map it back to your boolean model in `onStateChange`.
+
+```tsx
+type AppointmentRow = Appointment & {
+  status: "Pending" | "Completed";
+};
+
+const gridData: AppointmentRow[] = appointments.map((item) => ({
+  ...item,
+  status: item.isCompleted ? "Completed" : "Pending",
+}));
+
+const workflow = {
+  column: "status",
+  states: ["Pending", "Completed"],
+  transitions: {
+    Pending: ["Completed"],
+  },
+};
+
+<RGGrid
+  data={gridData}
+  columns={[
+    { key: "name", label: "Patient Name" },
+    { key: "date", label: "Date" },
+    { key: "status", label: "Status" },
+  ]}
+  workflow={workflow}
+  onStateChange={(row, newState) => {
+    setAppointments((prev) =>
+      prev.map((item) =>
+        item.id === row.id
+          ? { ...item, isCompleted: newState === "Completed" }
+          : item,
+      ),
+    );
+  }}
+/>;
+```
+
 ### Workflow
 
 ```tsx

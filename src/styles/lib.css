@@ -574,8 +574,30 @@
 }
 
 /* Search icon color */
-.rg-grid .relative > svg.absolute.text-grey-300 {
-  color: var(--rg-text-subtle);
+.rg-grid .rg-search-icon {
+  width: 14px !important;
+  height: 14px !important;
+  display: block;
+  flex-shrink: 0;
+  color: var(--rg-icon-muted) !important;
+  stroke: currentColor !important;
+  fill: none !important;
+  stroke-width: 2 !important;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rg-grid input.rg-search-input:not([type="checkbox"]):not([type="radio"]) {
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(--rg-bg-input) !important;
+  border-color: var(--rg-border-strong) !important;
+  color: var(--rg-text-primary) !important;
+  font-size: var(--rg-font-size-body) !important;
+}
+
+.rg-grid input.rg-search-input::placeholder {
+  color: var(--rg-text-placeholder) !important;
 }
 
 /* ─────────────────────────────────────────────────────────
