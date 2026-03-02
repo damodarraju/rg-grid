@@ -45,12 +45,22 @@ export type {
   CellRenderResult,
   DataChangeContext,
 } from "./plugins/types";
+export type {
+  TreeConfig,
+  TreeNode,
+  TreeMeta,
+  TreePluginApi,
+  TreeRowMeta,
+} from "./features/tree/types";
 export { useFeaturePipeline, sortFeaturePlugins } from "./hooks/useFeaturePipeline";
 export { FEATURE_PLUGIN_PRIORITY } from "./features/priorities";
+export { useTreeModel } from "./features/tree/useTreeModel";
+export { useTreeFeaturePlugin } from "./features/tree/useTreeFeaturePlugin";
 export { useFilteringFeaturePlugin } from "./features/filtering/useFilteringFeaturePlugin";
 export { useSortingFeaturePlugin } from "./features/sorting/useSortingFeaturePlugin";
 export { useRowReorderFeaturePlugin } from "./features/reorder/useRowReorderFeaturePlugin";
 export { usePaginationFeaturePlugin } from "./features/pagination/usePaginationFeaturePlugin";
+export { useTreePlugin } from "./plugins/treePlugin";
 export { useRulesPlugin } from "./plugins/rulesPlugin";
 export { useAuditPlugin } from "./plugins/auditPlugin";
 export { useWorkflowPlugin } from "./plugins/workflowPlugin";

@@ -41,6 +41,8 @@ import {
   useRowReorderFeaturePlugin,
   type RowReorderPluginApi,
 } from "../features/reorder/useRowReorderFeaturePlugin";
+import { useTreeFeaturePlugin } from "../features/tree/useTreeFeaturePlugin";
+import type { TreeConfig, TreePluginApi } from "../features/tree/types";
 import type { WorkflowPluginApi } from "../features/workflow/useWorkflowFeaturePlugin";
 import type { Rule } from "../hooks/useGridRules";
 import type { AuditLog, AuditConfig } from "../hooks/useAuditTrail";
@@ -91,6 +93,7 @@ export type AdvancedTableProps<T> = {
   workflow?: WorkflowConfig<T>;
   onStateChange?: (row: T, newState: string) => void;
   plugins?: GridPlugin<T>[];
+  tree?: TreeConfig<T>;
   defaultPageSize?: number;
   sortable?: boolean;
   resizable?: boolean;
@@ -274,6 +277,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     workflow,
     onStateChange,
     plugins,
+    tree,
     defaultPageSize = 10,
     sortable = true,
     resizable = true,
@@ -657,6 +661,15 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     }
     setSortConfig({ key: colKey, direction: "asc" });
   };
+  const treeEnabled = Boolean(
+    tree &&
+      ((typeof tree.childrenKey === "string" && tree.childrenKey.trim().length > 0) ||
+        typeof tree.getParentId === "function"),
+  );
+  const treeIndentSize = tree?.indentSize ?? 16;
+  const treePlugin = useTreeFeaturePlugin<T>({
+    tree,
+  });
   const filteringPlugin = useFilteringFeaturePlugin<T>({
     columnFilters: activeFilters as ColumnFilters,
     globalFilter: searchTerm,
@@ -668,7 +681,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     getValue,
   });
   const rowReorderPlugin = useRowReorderFeaturePlugin<T>({
-    enabled: rowReorderable && !sortConfig.key,
+    enabled: rowReorderable && !sortConfig.key && !treeEnabled,
   });
   const paginationPlugin = usePaginationFeaturePlugin<T>({
     enabled: pagination,
@@ -694,6 +707,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
   const builtInPlugins = useMemo<FeaturePlugin<T>[]>(
     () => [
+      treePlugin,
       filteringPlugin,
       sortingPlugin,
       rowReorderPlugin,
@@ -703,6 +717,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       auditPlugin,
     ],
     [
+      treePlugin,
       filteringPlugin,
       sortingPlugin,
       rowReorderPlugin,
@@ -804,6 +819,9 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     api: gridApi,
   });
 
+  const treeApi = treeEnabled
+    ? ((pluginApiMap.tree as TreePluginApi | undefined) ?? undefined)
+    : undefined;
   const rowReorderApi = pluginApiMap.rowReorder as
     | RowReorderPluginApi
     | undefined;
@@ -1099,8 +1117,8 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     return [...new Set(values)];
   };
 
-  const canReorderRows = rowReorderable && !sortConfig.key;
-  const showRowHandle = rowReorderable && showRowDragHandle;
+  const canReorderRows = rowReorderable && !sortConfig.key && !treeEnabled;
+  const showRowHandle = rowReorderable && showRowDragHandle && !treeEnabled;
   const rowHandleWidth = 36;
 
   const cleanupRowDrag = () => {
@@ -1742,6 +1760,12 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                     viewRows.map((viewRow, rowIndex) => {
                       const row = viewRow.original;
                       const rowId = String(viewRow.id);
+                      const rowDepth =
+                        typeof viewRow.meta.depth === "number"
+                          ? viewRow.meta.depth
+                          : 0;
+                      const rowHasChildren = viewRow.meta.hasChildren === true;
+                      const rowExpanded = viewRow.meta.expanded === true;
                       const isRowDragOver = dragOverRowId === rowId;
                       const isRowDraggingActive = draggingRowId === rowId;
                       return (
@@ -1770,7 +1794,9 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                             canReorderRows && !showRowHandle
                               ? "Drag to reorder row"
                               : rowReorderable
-                                ? "Clear sorting to reorder rows"
+                                ? treeEnabled
+                                  ? "Tree mode disables row reordering"
+                                  : "Clear sorting to reorder rows"
                                 : undefined
                           }
                           className={`bg-white transition-colors duration-100 hover:bg-white-150 ${
@@ -1816,7 +1842,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                               </button>
                             </td>
                           )}
-                          {orderedColumns.map((col) => {
+                          {orderedColumns.map((col, columnIndex) => {
                             const columnKey = String(col.key);
                             const rawValue = getValue(row, columnKey);
                             let value = rawValue;
@@ -2013,11 +2039,65 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                                         ) {
                                           return String(value);
                                         }
-                                        return value === null || value === undefined
+                                        const fallbackValue =
+                                          value === null || value === undefined
                                           ? "-"
                                           : String(value);
+
+                                        return fallbackValue;
                                       };
-                                      return pluginResult.render(baseRender);
+                                      const renderCell = (): React.ReactNode => {
+                                        const rendered = pluginResult.render(baseRender);
+                                        const isTreeColumn = treeEnabled && columnIndex === 0;
+                                        if (!isTreeColumn) {
+                                          return rendered;
+                                        }
+
+                                        return (
+                                          <div
+                                            className="flex items-center gap-1"
+                                            style={{
+                                              paddingLeft: `${rowDepth * treeIndentSize}px`,
+                                            }}
+                                          >
+                                            {rowHasChildren ? (
+                                              <button
+                                                type="button"
+                                                aria-label={
+                                                  rowExpanded
+                                                    ? "Collapse row"
+                                                    : "Expand row"
+                                                }
+                                                className="inline-flex h-5 w-5 items-center justify-center rounded border-0 bg-transparent p-0 text-[var(--rg-text-subtle)] hover:text-[var(--rg-text-primary)]"
+                                                onClick={(event) => {
+                                                  event.stopPropagation();
+                                                  treeApi?.toggleNode(viewRow.id);
+                                                }}
+                                                onMouseDown={(event) =>
+                                                  event.stopPropagation()
+                                                }
+                                                data-row-no-drag
+                                              >
+                                                {rowExpanded ? (
+                                                  <ChevronDown size={14} />
+                                                ) : (
+                                                  <ChevronRight size={14} />
+                                                )}
+                                              </button>
+                                            ) : (
+                                              <span
+                                                className="inline-flex h-5 w-5 flex-shrink-0"
+                                                aria-hidden
+                                              />
+                                            )}
+                                            <span className="min-w-0 flex-1">
+                                              {rendered}
+                                            </span>
+                                          </div>
+                                        );
+                                      };
+
+                                      return renderCell();
                                     } catch (e) {
                                       console.error("Render error:", e);
                                       return value === null || value === undefined

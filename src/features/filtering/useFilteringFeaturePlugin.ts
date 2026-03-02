@@ -2,6 +2,7 @@ import { useMemo, useRef } from "react";
 import { FEATURE_PLUGIN_PRIORITY } from "../priorities";
 import { defaultGetValue, flattenObjectValues } from "../utils/objectAccess";
 import type { CoreRow, FeaturePlugin } from "../../plugins/types";
+import { getTreeParentIdFromMeta, isTreeCoreRow } from "../tree/types";
 
 export type ColumnFilters = Record<string, string[]>;
 
@@ -49,6 +50,50 @@ const matchesGlobalFilter = <T,>(row: T, globalFilter: string): boolean => {
   return flattenObjectValues(row).toLowerCase().includes(normalizedQuery);
 };
 
+const hasActiveColumnFilters = (columnFilters: ColumnFilters): boolean => {
+  return Object.values(columnFilters).some(
+    (selectedValues) => Array.isArray(selectedValues) && selectedValues.length > 0,
+  );
+};
+
+const filterTreeRows = <T,>(
+  rows: CoreRow<T>[],
+  matchesRow: (row: CoreRow<T>) => boolean,
+): CoreRow<T>[] => {
+  const rowById = new Map<string, CoreRow<T>>();
+  const parentById = new Map<string, string | undefined>();
+
+  rows.forEach((row) => {
+    const rowKey = String(row.id);
+    rowById.set(rowKey, row);
+
+    const parentId = getTreeParentIdFromMeta(row);
+    parentById.set(rowKey, parentId === undefined ? undefined : String(parentId));
+  });
+
+  const includedIds = new Set<string>();
+  rows.forEach((row) => {
+    const rowKey = String(row.id);
+    if (!matchesRow(row)) return;
+
+    includedIds.add(rowKey);
+    let parentKey = parentById.get(rowKey);
+    const seenParents = new Set<string>();
+
+    while (
+      typeof parentKey === "string" &&
+      rowById.has(parentKey) &&
+      !seenParents.has(parentKey)
+    ) {
+      includedIds.add(parentKey);
+      seenParents.add(parentKey);
+      parentKey = parentById.get(parentKey);
+    }
+  });
+
+  return rows.filter((row) => includedIds.has(String(row.id)));
+};
+
 export const useFilteringFeaturePlugin = <T,>({
   columnFilters,
   globalFilter = "",
@@ -65,11 +110,22 @@ export const useFilteringFeaturePlugin = <T,>({
       priority: FEATURE_PLUGIN_PRIORITY.filtering,
       transformRows: (rows: CoreRow<T>[]) => {
         statsRef.current.total = rows.length;
-        const filteredRows = rows.filter(
-          (row) =>
-            matchesColumnFilters(row.original, columnFilters, getValue) &&
-            matchesGlobalFilter(row.original, globalFilter),
-        );
+        const hasFilterSelection = hasActiveColumnFilters(columnFilters);
+        const hasGlobalFilter = globalFilter.trim().length > 0;
+        if (!hasFilterSelection && !hasGlobalFilter) {
+          statsRef.current.filtered = rows.length;
+          return rows;
+        }
+
+        const matchesRow = (row: CoreRow<T>) =>
+          matchesColumnFilters(row.original, columnFilters, getValue) &&
+          matchesGlobalFilter(row.original, globalFilter);
+
+        const isTreeModel = rows.some((row) => isTreeCoreRow(row));
+        const filteredRows = isTreeModel
+          ? filterTreeRows(rows, matchesRow)
+          : rows.filter((row) => matchesRow(row));
+
         statsRef.current.filtered = filteredRows.length;
         return filteredRows;
       },

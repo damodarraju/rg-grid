@@ -1,81 +1,6 @@
 import React, { ReactElement } from 'react';
 import * as react_jsx_runtime from 'react/jsx-runtime';
 
-type RuleAction = "error" | "warn" | "info";
-type RuleContext = {
-    signal: AbortSignal;
-    cache: Map<string, any>;
-};
-type RuleCondition<T> = (value: any, row: T, context: RuleContext) => boolean | Promise<boolean>;
-type Rule<T> = {
-    column: keyof T | string;
-    condition: RuleCondition<T>;
-    action: RuleAction;
-    message: string;
-};
-type RuleMatch<T> = {
-    action: RuleAction;
-    message: string;
-    rule: Rule<T>;
-    column: string;
-    row: T;
-    value: any;
-};
-type CellRuleMeta<T> = {
-    action: RuleAction;
-    messages: string[];
-    matches: RuleMatch<T>[];
-};
-type GridRulesState<T> = {
-    cellRules: Map<string, CellRuleMeta<T>>;
-    getCellMeta: (rowId: string, column: string) => CellRuleMeta<T> | undefined;
-};
-type UseGridRulesOptions<T> = {
-    getRowId?: (row: T, index: number) => string | number;
-    getValue?: (row: T, column: string) => any;
-};
-declare const useGridRules: <T>(data: T[], rules?: Rule<T>[], options?: UseGridRulesOptions<T>) => GridRulesState<T>;
-
-type AuditLog = {
-    rowId: string | number;
-    column: string;
-    oldValue: any;
-    newValue: any;
-    timestamp: number;
-    user?: string;
-};
-type AuditConfig = {
-    enabled: boolean;
-    getUser?: () => string;
-    onAuditLog?: (log: AuditLog) => void;
-    onAuditLogsChange?: (logs: AuditLog[]) => void;
-};
-type AuditTrailApi = {
-    recordChange: (entry: Omit<AuditLog, "timestamp" | "user">) => void;
-    getAuditLogs: () => AuditLog[];
-    auditLogs: AuditLog[];
-    clearAuditLogs: () => void;
-    isCellEdited: (rowId: string | number, column: string) => boolean;
-};
-declare const useAuditTrail: (config?: AuditConfig) => AuditTrailApi;
-
-type WorkflowConfig<T> = {
-    column: keyof T | string;
-    states: string[];
-    transitions: Record<string, string[]>;
-    allowTransitions?: boolean;
-};
-type WorkflowApi<T> = {
-    getState: (row: T) => string;
-    getAllowedTransitions: (state: string) => string[];
-    canTransition: (from: string, to: string) => boolean;
-    allowTransitions: boolean;
-};
-type UseWorkflowOptions<T> = {
-    getValue?: (row: T, column: string) => any;
-};
-declare const useWorkflow: <T>(workflow?: WorkflowConfig<T>, options?: UseWorkflowOptions<T>) => WorkflowApi<T> | null;
-
 type CoreRow<T> = {
     id: string | number;
     original: T;
@@ -160,6 +85,116 @@ type LegacyGridPlugin<T> = {
 };
 type GridPlugin<T> = FeaturePlugin<T> | LegacyGridPlugin<T>;
 
+type TreeRowId = string | number;
+type TreeConfig<T> = {
+    getId?: (row: T) => TreeRowId;
+    getParentId?: (row: T) => TreeRowId | undefined;
+    childrenKey?: string;
+    defaultExpanded?: boolean;
+    expansionMode?: "multiple" | "single";
+    indentSize?: number;
+    lazyLoadChildren?: (row: T) => Promise<T[]>;
+};
+type TreeNode<T> = {
+    id: TreeRowId;
+    original: T;
+    parentId?: TreeRowId;
+    depth: number;
+    children: TreeNode<T>[];
+    expanded: boolean;
+    loading?: boolean;
+};
+type TreeMeta = {
+    depth: number;
+    hasChildren: boolean;
+    expanded: boolean;
+};
+type TreeRowMeta = TreeMeta & {
+    treeParentId?: TreeRowId;
+    treeLoading?: boolean;
+};
+type TreePluginApi = {
+    toggleNode: (id: TreeRowId) => void;
+    expandAll: () => void;
+    collapseAll: () => void;
+    isExpanded: (id: TreeRowId) => boolean;
+};
+
+type RuleAction = "error" | "warn" | "info";
+type RuleContext = {
+    signal: AbortSignal;
+    cache: Map<string, any>;
+};
+type RuleCondition<T> = (value: any, row: T, context: RuleContext) => boolean | Promise<boolean>;
+type Rule<T> = {
+    column: keyof T | string;
+    condition: RuleCondition<T>;
+    action: RuleAction;
+    message: string;
+};
+type RuleMatch<T> = {
+    action: RuleAction;
+    message: string;
+    rule: Rule<T>;
+    column: string;
+    row: T;
+    value: any;
+};
+type CellRuleMeta<T> = {
+    action: RuleAction;
+    messages: string[];
+    matches: RuleMatch<T>[];
+};
+type GridRulesState<T> = {
+    cellRules: Map<string, CellRuleMeta<T>>;
+    getCellMeta: (rowId: string, column: string) => CellRuleMeta<T> | undefined;
+};
+type UseGridRulesOptions<T> = {
+    getRowId?: (row: T, index: number) => string | number;
+    getValue?: (row: T, column: string) => any;
+};
+declare const useGridRules: <T>(data: T[], rules?: Rule<T>[], options?: UseGridRulesOptions<T>) => GridRulesState<T>;
+
+type AuditLog = {
+    rowId: string | number;
+    column: string;
+    oldValue: any;
+    newValue: any;
+    timestamp: number;
+    user?: string;
+};
+type AuditConfig = {
+    enabled: boolean;
+    getUser?: () => string;
+    onAuditLog?: (log: AuditLog) => void;
+    onAuditLogsChange?: (logs: AuditLog[]) => void;
+};
+type AuditTrailApi = {
+    recordChange: (entry: Omit<AuditLog, "timestamp" | "user">) => void;
+    getAuditLogs: () => AuditLog[];
+    auditLogs: AuditLog[];
+    clearAuditLogs: () => void;
+    isCellEdited: (rowId: string | number, column: string) => boolean;
+};
+declare const useAuditTrail: (config?: AuditConfig) => AuditTrailApi;
+
+type WorkflowConfig<T> = {
+    column: keyof T | string;
+    states: string[];
+    transitions: Record<string, string[]>;
+    allowTransitions?: boolean;
+};
+type WorkflowApi<T> = {
+    getState: (row: T) => string;
+    getAllowedTransitions: (state: string) => string[];
+    canTransition: (from: string, to: string) => boolean;
+    allowTransitions: boolean;
+};
+type UseWorkflowOptions<T> = {
+    getValue?: (row: T, column: string) => any;
+};
+declare const useWorkflow: <T>(workflow?: WorkflowConfig<T>, options?: UseWorkflowOptions<T>) => WorkflowApi<T> | null;
+
 type Column<T> = {
     key: keyof T | string;
     label: string;
@@ -191,6 +226,7 @@ type AdvancedTableProps<T> = {
     workflow?: WorkflowConfig<T>;
     onStateChange?: (row: T, newState: string) => void;
     plugins?: GridPlugin<T>[];
+    tree?: TreeConfig<T>;
     defaultPageSize?: number;
     sortable?: boolean;
     resizable?: boolean;
@@ -254,15 +290,30 @@ declare const sortFeaturePlugins: <T>(plugins: FeaturePlugin<T>[]) => FeaturePlu
 declare const useFeaturePipeline: <T>({ data, columns, plugins, options, api, }: UseFeaturePipelineArgs<T>) => FeaturePipelineResult<T>;
 
 declare const FEATURE_PLUGIN_PRIORITY: {
-    readonly tree: 50;
-    readonly filtering: 100;
-    readonly sorting: 200;
-    readonly rowReorder: 300;
-    readonly pagination: 400;
-    readonly rules: 500;
-    readonly workflow: 600;
-    readonly audit: 700;
+    readonly tree: 1;
+    readonly filtering: 2;
+    readonly sorting: 3;
+    readonly rowReorder: 4;
+    readonly pagination: 5;
+    readonly rules: 6;
+    readonly workflow: 7;
+    readonly audit: 8;
 };
+
+type UseTreeModelArgs<T> = {
+    rows: CoreRow<T>[];
+    config?: TreeConfig<T>;
+};
+type UseTreeModelResult<T> = TreePluginApi & {
+    flattenedRows: CoreRow<T>[];
+    transformRows: (rows: CoreRow<T>[]) => CoreRow<T>[];
+};
+declare const useTreeModel: <T>({ rows, config, }: UseTreeModelArgs<T>) => UseTreeModelResult<T>;
+
+type TreeFeaturePluginOptions<T> = {
+    tree?: TreeConfig<T>;
+};
+declare const useTreeFeaturePlugin: <T>({ tree, }: TreeFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
 type ColumnFilters = Record<string, string[]>;
 type FilteringPluginOptions<T> = {
@@ -319,4 +370,4 @@ type WorkflowFeaturePluginOptions<T> = {
 };
 declare const useWorkflowFeaturePlugin: <T>({ workflow, onStateChange, getValue, }: WorkflowFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
-export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GridApi, type GridContext, type GridPlugin, type GridPluginHooks, type GridRulesState, type LegacyGridPlugin, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type ViewRow, type WorkflowApi, type WorkflowConfig, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin };
+export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GridApi, type GridContext, type GridPlugin, type GridPluginHooks, type GridRulesState, type LegacyGridPlugin, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin };

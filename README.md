@@ -82,6 +82,7 @@ export default function Page() {
 - Audit trail
 - Workflow states + transitions
 - Plugin system
+- Tree / hierarchical rows (accordion)
 - Light/Dark themes + token-based design system
 - SSR-safe behavior
 
@@ -97,7 +98,7 @@ Includes:
 - built-in plugin execution order and priorities
 - imperative plugin API registry
 - legacy plugin compatibility
-- Tree/Grouping/Virtualization readiness
+- tree plugin behavior + metadata contract
 
 ## Common Usage
 
@@ -164,6 +165,55 @@ const workflow = {
 />;
 ```
 
+### Tree: Flat Employee Hierarchy
+
+```tsx
+type Employee = {
+  id: number;
+  managerId?: number;
+  name: string;
+  role: string;
+};
+
+<RGGrid
+  data={employees}
+  columns={columns}
+  tree={{
+    getId: (row) => row.id,
+    getParentId: (row) => row.managerId,
+    defaultExpanded: false,
+  }}
+/>;
+```
+
+### Tree: Nested Album -> Tracks
+
+```tsx
+type Track = {
+  id: string;
+  title: string;
+  duration: string;
+};
+
+type Album = {
+  id: string;
+  title: string;
+  artist: string;
+  tracks: Track[];
+};
+
+<RGGrid
+  data={albums}
+  columns={columns}
+  tree={{
+    childrenKey: "tracks",
+    getId: (row) => row.id,
+    defaultExpanded: true,
+    indentSize: 16,
+  }}
+/>;
+```
+
 ## Theming
 
 - Force per-instance theme with `theme="light"` or `theme="dark"`.
@@ -183,6 +233,9 @@ import { RGGrid, AdvancedTable, DarkLightModeSwitch } from "@rg-grid/rg-grid";
 
 import {
   useFeaturePipeline,
+  useTreeModel,
+  useTreeFeaturePlugin,
+  useTreePlugin,
   useFilteringFeaturePlugin,
   useSortingFeaturePlugin,
   useRowReorderFeaturePlugin,
@@ -199,6 +252,10 @@ import type {
   Column,
   FeaturePlugin,
   GridPlugin,
+  TreeConfig,
+  TreeMeta,
+  TreeNode,
+  TreePluginApi,
   CoreRow,
   ViewRow,
   GridContext,
@@ -217,4 +274,3 @@ import type {
 ## Support
 
 - Fuel development: [Buy me a coffee](https://buymeacoffee.com/rajugundu)
-
