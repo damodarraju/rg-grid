@@ -573,6 +573,27 @@
   font-weight: 400;
 }
 
+.rg-grid
+  input.rg-search-input:not([type="checkbox"]):not([type="radio"]):not(
+    [type="hidden"]
+  ) {
+  border: 1px solid #eef1f4 !important;
+  box-shadow: none !important;
+  background-image: none !important;
+}
+
+.rg-grid
+  input.rg-search-input:not([type="checkbox"]):not([type="radio"]):not(
+    [type="hidden"]
+  ):focus,
+.rg-grid
+  input.rg-search-input:not([type="checkbox"]):not([type="radio"]):not(
+    [type="hidden"]
+  ):focus-visible {
+  border: 1px solid #eef1f4 !important;
+  box-shadow: none !important;
+}
+
 /* ─────────────────────────────────────────────────────────
    8. ACTIVE FILTER CHIPS
    ───────────────────────────────────────────────────────── */

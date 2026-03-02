@@ -1478,7 +1478,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
             <div className="relative flex-1 min-w-[200px] w-full sm:max-w-sm">
               <Input
                 placeholder="Search…"
-                className="bg-white rounded-lg border border-grey-100 py-2 text-xs sm:text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400 dark:bg-slate-950 dark:border-slate-800 relative z-0"
+                className="rg-search-input bg-white rounded-lg border border-grey-100 py-2 text-xs sm:text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400 dark:bg-slate-950 dark:border-slate-800 relative z-0"
                 onChange={(e) => {
                   setSearchTerm(e.target.value);
                   isUserAction.current = true;
