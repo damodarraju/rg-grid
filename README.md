@@ -97,6 +97,7 @@ export default function Page() {
 ### Advanced Features
 
 - Deterministic plugin system
+- AI prompt plugin (natural language → typed grid actions)
 - Rules engine (sync + async)
 - Audit trail
 - Workflow states + transitions
@@ -203,6 +204,100 @@ const workflow = {
 
 ---
 
+## AI Prompt Plugin
+
+Use natural language prompts to apply structured grid actions (filter, sort, group, limit) through the plugin API.
+If AI returns multiple `group` actions, RGGrid renders nested hierarchy in that order.
+
+```tsx
+import "@rg-grid/rg-grid/styles.css";
+import { RGGrid, aiPromptPlugin, createAIProviderFromEnv } from "@rg-grid/rg-grid";
+import type { Column } from "@rg-grid/rg-grid";
+
+type Customer = {
+  id: number;
+  customer: string;
+  country: string;
+  revenue: number;
+  orders: number;
+};
+
+const columns: Column<Customer>[] = [
+  { key: "customer", label: "Customer", sortable: true, showFilter: true },
+  { key: "country", label: "Country", sortable: true, showFilter: true },
+  { key: "revenue", label: "Revenue", sortable: true, align: "right" },
+  { key: "orders", label: "Orders", sortable: true, align: "right" },
+];
+
+const data: Customer[] = [
+  { id: 1, customer: "Northwind", country: "Germany", revenue: 24000, orders: 31 },
+  { id: 2, customer: "Nimbus", country: "USA", revenue: 11800, orders: 14 },
+  { id: 3, customer: "Acme", country: "Germany", revenue: 8600, orders: 9 },
+];
+
+<RGGrid
+  data={data}
+  columns={columns}
+  sortable
+  pagination
+  plugins={[
+    aiPromptPlugin({
+      provider: createAIProviderFromEnv(),
+    }),
+  ]}
+/>;
+```
+
+### Environment setup
+
+```bash
+# Copy .env.example to .env and set values
+# cp .env.example .env
+
+# Choose one provider: openai | groq | gemini | huggingface
+AI_PROVIDER=openai
+# For browser-side usage (like the demo page), use NEXT_PUBLIC_AI_PROVIDER.
+NEXT_PUBLIC_AI_PROVIDER=openai
+
+# Keys (set the one that matches your provider)
+OPENAI_API_KEY=...
+GROQ_API_KEY=...
+GEMINI_API_KEY=...
+HUGGINGFACE_API_KEY=...
+
+# Browser-side variants (required if provider calls happen in the browser)
+NEXT_PUBLIC_OPENAI_API_KEY=...
+NEXT_PUBLIC_GROQ_API_KEY=...
+NEXT_PUBLIC_GEMINI_API_KEY=...
+NEXT_PUBLIC_HUGGINGFACE_API_KEY=...
+```
+
+For client-rendered pages, use `NEXT_PUBLIC_*` variables; server-only keys are not available in the browser.
+The demo page `/ai-prompt-demo` sends AI requests through a server API route, so server keys (`OPENAI_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `HUGGINGFACE_API_KEY`) work directly.
+
+### Prompt examples
+
+- Show top customers by revenue
+- Customers from Germany with revenue > 10000
+- Sort by revenue descending
+- Group revenue by country
+- Group by country then customer
+
+### AI action response format
+
+```json
+{
+  "actions": [
+    { "type": "group", "column": "country" },
+    { "type": "group", "column": "customer" }
+  ]
+}
+```
+
+If AI returns invalid JSON or unsupported actions, RGGrid shows an error and does not apply state changes.
+
+---
+
 # 🌳 Tree / Hierarchical Rows
 
 Fully compatible with sorting, filtering, pagination, and row reordering.
@@ -276,6 +371,13 @@ import {
   useRulesPlugin,
   useAuditPlugin,
   useWorkflowPlugin,
+  aiPromptPlugin,
+  openAIProvider,
+  groqProvider,
+  geminiProvider,
+  huggingFaceProvider,
+  resolveAIProviderFromEnv,
+  createAIProviderFromEnv,
 } from "@rg-grid/rg-grid";
 
 import type {
@@ -287,6 +389,9 @@ import type {
   Rule,
   AuditLog,
   WorkflowConfig,
+  GridAction,
+  AIResponse,
+  SupportedAIProvider,
 } from "@rg-grid/rg-grid";
 ```
 
@@ -318,3 +423,63 @@ import type {
 If RGGrid helps your team:
 
 👉 https://buymeacoffee.com/rajugundu
+
+---
+
+# 🧪 AI Prompt Table (End-to-End Example)
+
+Copy-paste this page to get a working table with the AI prompt bar:
+
+In this repo, a ready-to-run page is available at `/ai-prompt-demo`.
+That page includes a provider dropdown so users can switch OpenAI/Groq/Gemini/Hugging Face before running prompts.
+It also shows env diagnostics plus raw AI payload and parsed actions for each prompt.
+
+```tsx
+import "@rg-grid/rg-grid/styles.css";
+import { RGGrid, aiPromptPlugin, createAIProviderFromEnv } from "@rg-grid/rg-grid";
+import type { Column } from "@rg-grid/rg-grid";
+
+type Customer = {
+  id: number;
+  customer: string;
+  country: string;
+  revenue: number;
+  orders: number;
+};
+
+const customerColumns: Column<Customer>[] = [
+  { key: "customer", label: "Customer", sortable: true, showFilter: true },
+  { key: "country", label: "Country", sortable: true, showFilter: true },
+  { key: "revenue", label: "Revenue", sortable: true, align: "right" },
+  { key: "orders", label: "Orders", sortable: true, align: "right" },
+];
+
+const customerData: Customer[] = [
+  { id: 1, customer: "Northwind", country: "Germany", revenue: 24000, orders: 31 },
+  { id: 2, customer: "Nimbus", country: "USA", revenue: 11800, orders: 14 },
+  { id: 3, customer: "Acme", country: "Germany", revenue: 8600, orders: 9 },
+  { id: 4, customer: "Vertex", country: "France", revenue: 15400, orders: 22 },
+  { id: 5, customer: "Globex", country: "USA", revenue: 29800, orders: 41 },
+  { id: 6, customer: "Initech", country: "India", revenue: 13200, orders: 16 },
+];
+
+export default function AIPromptTablePage() {
+  return (
+    <RGGrid
+      data={customerData}
+      columns={customerColumns}
+      defaultPageSize={10}
+      sortable
+      pagination
+      rowReorderable
+      showRowDragHandle
+      getRowId={(row) => row.id}
+      plugins={[
+        aiPromptPlugin({
+          provider: createAIProviderFromEnv(),
+        }),
+      ]}
+    />
+  );
+}
+```

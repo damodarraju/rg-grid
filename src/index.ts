@@ -64,6 +64,39 @@ export { useTreePlugin } from "./plugins/treePlugin";
 export { useRulesPlugin } from "./plugins/rulesPlugin";
 export { useAuditPlugin } from "./plugins/auditPlugin";
 export { useWorkflowPlugin } from "./plugins/workflowPlugin";
+export { aiPromptPlugin } from "./plugins/aiPromptPlugin";
+export type { AIPromptPluginApi, AIPromptPluginOptions } from "./plugins/aiPromptPlugin";
+export { openAIProvider } from "./plugins/aiProvider";
+export {
+  groqProvider,
+  geminiProvider,
+  huggingFaceProvider,
+  resolveAIProviderFromEnv,
+  createAIProviderFromEnv,
+} from "./plugins/aiProvider";
+export type {
+  SupportedAIProvider,
+  OpenAIProviderOptions,
+  GroqProviderOptions,
+  GeminiProviderOptions,
+  HuggingFaceProviderOptions,
+  CreateAIProviderFromEnvOptions,
+} from "./plugins/aiProvider";
+export { AIPromptBar } from "./components/AIPromptBar";
+export type {
+  GridFilterOperator,
+  AIFilterAction,
+  AISortAction,
+  AIGroupAction,
+  AILimitAction,
+  GridAction,
+  AIResponse,
+  GridSchemaColumnType,
+  GridSchemaColumn,
+  GridSchema,
+  AIProviderRequest,
+  AIProvider,
+} from "./types/ai";
 
 // ─── Legacy aliases (backward compatible) ────────────────────────────────────
 export { default as AdvancedTable } from "./components/advancedTable";

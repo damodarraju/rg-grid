@@ -1,5 +1,11 @@
 import type React from "react";
 import type { AdvancedTableProps, Column } from "../components/advancedTable";
+import type {
+  AIFilterAction,
+  AIGroupAction,
+  AILimitAction,
+  AISortAction,
+} from "../types/ai";
 
 export type CoreRow<T> = {
   id: string | number;
@@ -24,6 +30,11 @@ export type GridApi<T> = {
     nextValue: unknown,
     source?: string,
   ) => { previousRow: T; nextRow: T } | null;
+  resetPromptActions?: () => void;
+  setFilter?: (filter: AIFilterAction) => void;
+  setSort?: (sort: AISortAction) => void;
+  setGroup?: (group: AIGroupAction) => void;
+  setLimit?: (limit: AILimitAction) => void;
 };
 
 export type GridContext<T> = {
@@ -79,6 +90,7 @@ export type FeaturePlugin<T> = {
   setup?: (ctx: GridContext<T>) => void;
   transformRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => CoreRow<T>[];
   finalizeRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => ViewRow<T>[];
+  renderAbove?: () => React.ReactNode;
   onCellRender?: (ctx: CellRenderContext<T>) => CellRenderResult | void;
   onDataChange?: (ctx: DataChangeContext<T>) => void;
   getPublicApi?: () => Record<string, unknown>;
@@ -88,6 +100,7 @@ export type FeaturePlugin<T> = {
 export type GridPluginHooks<T> = {
   onCellRender?: (ctx: CellRenderContext<T>) => CellRenderResult | void;
   onDataChange?: (ctx: DataChangeContext<T>) => void;
+  renderAbove?: () => React.ReactNode;
   renderOverlay?: () => React.ReactNode;
   renderBelow?: () => React.ReactNode;
 };

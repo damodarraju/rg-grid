@@ -1,6 +1,48 @@
 import React, { ReactElement } from 'react';
 import * as react_jsx_runtime from 'react/jsx-runtime';
 
+type GridFilterOperator = "equals" | ">" | "<" | "contains";
+type AIFilterAction = {
+    type: "filter";
+    column: string;
+    operator: GridFilterOperator;
+    value: unknown;
+};
+type AISortAction = {
+    type: "sort";
+    column: string;
+    direction: "asc" | "desc";
+};
+type AIGroupAction = {
+    type: "group";
+    column: string;
+};
+type AILimitAction = {
+    type: "limit";
+    count: number;
+};
+type GridAction = AIFilterAction | AISortAction | AIGroupAction | AILimitAction;
+type AIResponse = {
+    actions: GridAction[];
+};
+type GridSchemaColumnType = "string" | "number" | "boolean" | "date" | "unknown";
+type GridSchemaColumn = {
+    key: string;
+    type: GridSchemaColumnType;
+};
+type GridSchema = {
+    columns: GridSchemaColumn[];
+};
+type AIProviderRequest = {
+    systemPrompt: string;
+    userPrompt: string;
+    schema: GridSchema;
+};
+type AIProvider = {
+    name?: string;
+    complete: (request: AIProviderRequest) => Promise<string | AIResponse>;
+};
+
 type CoreRow<T> = {
     id: string | number;
     original: T;
@@ -20,6 +62,11 @@ type GridApi<T> = {
         previousRow: T;
         nextRow: T;
     } | null;
+    resetPromptActions?: () => void;
+    setFilter?: (filter: AIFilterAction) => void;
+    setSort?: (sort: AISortAction) => void;
+    setGroup?: (group: AIGroupAction) => void;
+    setLimit?: (limit: AILimitAction) => void;
 };
 type GridContext<T> = {
     columns: Column<T>[];
@@ -68,6 +115,7 @@ type FeaturePlugin<T> = {
     setup?: (ctx: GridContext<T>) => void;
     transformRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => CoreRow<T>[];
     finalizeRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => ViewRow<T>[];
+    renderAbove?: () => React.ReactNode;
     onCellRender?: (ctx: CellRenderContext<T>) => CellRenderResult | void;
     onDataChange?: (ctx: DataChangeContext<T>) => void;
     getPublicApi?: () => Record<string, unknown>;
@@ -75,6 +123,7 @@ type FeaturePlugin<T> = {
 type GridPluginHooks<T> = {
     onCellRender?: (ctx: CellRenderContext<T>) => CellRenderResult | void;
     onDataChange?: (ctx: DataChangeContext<T>) => void;
+    renderAbove?: () => React.ReactNode;
     renderOverlay?: () => React.ReactNode;
     renderBelow?: () => React.ReactNode;
 };
@@ -293,7 +342,9 @@ declare const FEATURE_PLUGIN_PRIORITY: {
     readonly tree: 1;
     readonly filtering: 2;
     readonly sorting: 3;
+    readonly aiGrouping: 3.5;
     readonly rowReorder: 4;
+    readonly aiLimit: 4.5;
     readonly pagination: 5;
     readonly rules: 6;
     readonly workflow: 7;
@@ -319,9 +370,10 @@ type ColumnFilters = Record<string, string[]>;
 type FilteringPluginOptions<T> = {
     columnFilters: ColumnFilters;
     globalFilter?: string;
+    promptFilters?: AIFilterAction[];
     getValue?: (row: T, columnKey: string) => unknown;
 };
-declare const useFilteringFeaturePlugin: <T>({ columnFilters, globalFilter, getValue, }: FilteringPluginOptions<T>) => FeaturePlugin<T>;
+declare const useFilteringFeaturePlugin: <T>({ columnFilters, globalFilter, promptFilters, getValue, }: FilteringPluginOptions<T>) => FeaturePlugin<T>;
 
 type SortDirection = "asc" | "desc";
 type SortConfig = {
@@ -370,4 +422,68 @@ type WorkflowFeaturePluginOptions<T> = {
 };
 declare const useWorkflowFeaturePlugin: <T>({ workflow, onStateChange, getValue, }: WorkflowFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
-export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GridApi, type GridContext, type GridPlugin, type GridPluginHooks, type GridRulesState, type LegacyGridPlugin, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin };
+type AIPromptPluginOptions<T> = {
+    provider: AIProvider;
+    placeholder?: string;
+    examples?: string[];
+    buildSystemPrompt?: (schema: GridSchema) => string;
+    onRawResponse?: (payload: string | AIResponse) => void;
+    onActionsApplied?: (response: AIResponse) => void;
+    onError?: (error: Error) => void;
+};
+type AIPromptPluginApi = {
+    runPrompt: (prompt: string) => Promise<AIResponse>;
+    getLastRawResponse: () => string | AIResponse | null;
+    getLastResponse: () => AIResponse | null;
+    getLastError: () => string | null;
+};
+declare const aiPromptPlugin: <T extends Record<string, unknown>>({ provider, placeholder, examples, buildSystemPrompt, onRawResponse, onActionsApplied, onError, }: AIPromptPluginOptions<T>) => FeaturePlugin<T>;
+
+type SupportedAIProvider = "openai" | "groq" | "gemini" | "huggingface";
+type OpenAIProviderOptions = {
+    apiKey?: string;
+    model?: string;
+    baseUrl?: string;
+    organization?: string;
+    project?: string;
+    fetchImpl?: typeof fetch;
+};
+type GroqProviderOptions = {
+    apiKey?: string;
+    model?: string;
+    baseUrl?: string;
+    fetchImpl?: typeof fetch;
+};
+type GeminiProviderOptions = {
+    apiKey?: string;
+    model?: string;
+    baseUrl?: string;
+    fetchImpl?: typeof fetch;
+};
+type HuggingFaceProviderOptions = {
+    apiKey?: string;
+    model?: string;
+    baseUrl?: string;
+    fetchImpl?: typeof fetch;
+};
+type CreateAIProviderFromEnvOptions = {
+    provider?: SupportedAIProvider;
+    providerEnvVar?: string;
+    modelByProvider?: Partial<Record<SupportedAIProvider, string>>;
+    fetchImpl?: typeof fetch;
+};
+declare const openAIProvider: (options?: OpenAIProviderOptions) => AIProvider;
+declare const groqProvider: (options?: GroqProviderOptions) => AIProvider;
+declare const geminiProvider: (options?: GeminiProviderOptions) => AIProvider;
+declare const huggingFaceProvider: (options?: HuggingFaceProviderOptions) => AIProvider;
+declare const resolveAIProviderFromEnv: (options?: Pick<CreateAIProviderFromEnvOptions, "provider" | "providerEnvVar">) => SupportedAIProvider;
+declare const createAIProviderFromEnv: (options?: CreateAIProviderFromEnvOptions) => AIProvider;
+
+type AIPromptBarProps = {
+    onSubmitPrompt: (prompt: string) => Promise<unknown>;
+    placeholder?: string;
+    examples?: string[];
+};
+declare const AIPromptBar: ({ onSubmitPrompt, placeholder, examples, }: AIPromptBarProps) => react_jsx_runtime.JSX.Element;
+
+export { type AIFilterAction, type AIGroupAction, type AILimitAction, AIPromptBar, type AIPromptPluginApi, type AIPromptPluginOptions, type AIProvider, type AIProviderRequest, type AIResponse, type AISortAction, AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, type CreateAIProviderFromEnvOptions, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GeminiProviderOptions, type GridAction, type GridApi, type GridContext, type GridFilterOperator, type GridPlugin, type GridPluginHooks, type GridRulesState, type GridSchema, type GridSchemaColumn, type GridSchemaColumnType, type GroqProviderOptions, type HuggingFaceProviderOptions, type LegacyGridPlugin, type OpenAIProviderOptions, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type SupportedAIProvider, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, aiPromptPlugin, createAIProviderFromEnv, geminiProvider, groqProvider, huggingFaceProvider, openAIProvider, resolveAIProviderFromEnv, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin };

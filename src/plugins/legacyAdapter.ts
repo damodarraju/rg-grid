@@ -11,6 +11,7 @@ export const isFeaturePlugin = <T,>(
   plugin: GridPlugin<T>,
 ): plugin is FeaturePlugin<T> => {
   return (
+    hasFunction(plugin as FeaturePlugin<T>, "renderAbove") ||
     hasFunction(plugin as FeaturePlugin<T>, "transformRows") ||
     hasFunction(plugin as FeaturePlugin<T>, "finalizeRows") ||
     hasFunction(plugin as FeaturePlugin<T>, "setup") ||
@@ -28,6 +29,7 @@ export const adaptLegacyPlugin = <T,>(
   plugin: LegacyGridPlugin<T>,
 ): FeaturePlugin<T> => ({
   name: plugin.name,
+  renderAbove: plugin.hooks?.renderAbove,
   onCellRender: plugin.hooks?.onCellRender,
   onDataChange: plugin.hooks?.onDataChange,
   getPublicApi: plugin.api ? () => plugin.api ?? {} : undefined,

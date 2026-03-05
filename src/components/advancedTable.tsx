@@ -58,6 +58,13 @@ import { adaptLegacyPlugin, isLegacyGridPlugin } from "../plugins/legacyAdapter"
 import { useRulesPlugin } from "../plugins/rulesPlugin";
 import { useAuditPlugin } from "../plugins/auditPlugin";
 import { useWorkflowPlugin } from "../plugins/workflowPlugin";
+import { FEATURE_PLUGIN_PRIORITY } from "../features/priorities";
+import type {
+  AIFilterAction,
+  AIGroupAction,
+  AILimitAction,
+  AISortAction,
+} from "../types/ai";
 
 export type Column<T> = {
   key: keyof T | string;
@@ -112,6 +119,12 @@ export type AdvancedTableProps<T> = {
 };
 
 const DEFAULT_STORAGE_KEY = "table_rows_per_page";
+const AI_GROUP_ROW_ID_KEY = "__rgAiGroupRowId";
+const AI_GROUP_PARENT_ID_KEY = "__rgAiGroupParentId";
+const AI_GROUP_HEADER_KEY = "__rgAiGroupHeader";
+const AI_GROUP_VALUE_KEY = "__rgAiGroupValue";
+const AI_GROUP_COLUMN_KEY = "__rgAiGroupColumn";
+const AI_GROUP_LEVEL_KEY = "__rgAiGroupLevel";
 
 // Helper: Get nested value safely
 const getValue = (obj: unknown, key: string): unknown => {
@@ -349,6 +362,15 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     key: "",
     direction: "asc",
   });
+  const [promptSortConfig, setPromptSortConfig] = useState<SortConfig | null>(
+    null,
+  );
+  const [promptFilters, setPromptFilters] = useState<AIFilterAction[]>([]);
+  const [promptGroupActions, setPromptGroupActions] = useState<AIGroupAction[]>(
+    [],
+  );
+  const [promptLimitAction, setPromptLimitActionState] =
+    useState<AILimitAction | null>(null);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
   const [originalColumnWidths, setOriginalColumnWidths] = useState<
     Record<string, number>
@@ -647,11 +669,57 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
           .filter(Boolean) as Column<T>[])
       : safeColumns;
 
+  const effectiveSortConfig = promptSortConfig ?? sortConfig;
+
+  const resetPromptActions = useCallback(() => {
+    setPromptFilters([]);
+    setPromptSortConfig(null);
+    setPromptGroupActions([]);
+    setPromptLimitActionState(null);
+    isUserAction.current = true;
+    setCurrentPage(1);
+  }, []);
+
+  const setPromptFilterAction = useCallback((action: AIFilterAction) => {
+    setPromptFilters((prev) => [...prev, action]);
+    isUserAction.current = true;
+    setCurrentPage(1);
+  }, []);
+
+  const setPromptSortAction = useCallback((action: AISortAction) => {
+    setPromptSortConfig({ key: action.column, direction: action.direction });
+    isUserAction.current = true;
+    setCurrentPage(1);
+  }, []);
+
+  const setPromptGroupAction = useCallback((action: AIGroupAction) => {
+    const column = action.column.trim();
+    if (!column) return;
+
+    setPromptGroupActions((prev) => {
+      if (prev.some((entry) => entry.column === column)) return prev;
+      return [...prev, { type: "group", column }];
+    });
+    isUserAction.current = true;
+    setCurrentPage(1);
+  }, []);
+
+  const setPromptLimitAction = useCallback((action: AILimitAction) => {
+    setPromptLimitActionState(action);
+    isUserAction.current = true;
+    setCurrentPage(1);
+  }, []);
+
   // Sorting
   const handleSort = (colKey: string) => {
     if (!sortable) return;
-    if (sortConfig.key === colKey) {
-      if (sortConfig.direction === "asc") {
+
+    // Manual sorting takes precedence over AI-generated sort/group.
+    setPromptSortConfig(null);
+    setPromptGroupActions([]);
+
+    if (effectiveSortConfig.key === colKey) {
+      if (effectiveSortConfig.direction === "asc") {
         setSortConfig({ key: colKey, direction: "desc" });
       } else {
         setSortConfig({ key: "", direction: "asc" });
@@ -660,27 +728,212 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     }
     setSortConfig({ key: colKey, direction: "asc" });
   };
-  const treeEnabled = Boolean(
+
+  const hasExplicitTreeConfig = Boolean(
     tree &&
       ((typeof tree.childrenKey === "string" && tree.childrenKey.trim().length > 0) ||
         typeof tree.getParentId === "function"),
   );
-  const treeIndentSize = tree?.indentSize ?? 16;
-  const treePlugin = useTreeFeaturePlugin<T>({
+  const promptGroupColumns = useMemo(() => {
+    const seenColumns = new Set<string>();
+    const columns: string[] = [];
+
+    promptGroupActions.forEach((action) => {
+      const column = action.column.trim();
+      if (!column || seenColumns.has(column)) return;
+      seenColumns.add(column);
+      columns.push(column);
+    });
+
+    return columns;
+  }, [promptGroupActions]);
+  const aiHierarchyEnabled =
+    !hasExplicitTreeConfig && promptGroupColumns.length > 0;
+  const firstGroupedDisplayColumnKey = String(
+    orderedColumns[0]?.key ??
+      safeColumns[0]?.key ??
+      promptGroupColumns[0] ??
+      "",
+  );
+
+  const pipelineData = useMemo<T[]>(() => {
+    if (!aiHierarchyEnabled || promptGroupColumns.length === 0) return tableData;
+    if (!tableData.length) return tableData;
+    const groupedRows: Array<Record<string, unknown>> = [];
+    const groupIdByPath = new Map<string, string>();
+
+    tableData.forEach((row, index) => {
+      let parentId: string | undefined;
+      const pathTokens: string[] = [];
+      const pathValues: Record<string, string> = {};
+
+      promptGroupColumns.forEach((column, level) => {
+        const rawValue = getValue(row, column);
+        const groupValue =
+          rawValue === null || rawValue === undefined ? "(empty)" : String(rawValue);
+
+        pathValues[column] = groupValue;
+        const normalizedColumn = encodeURIComponent(column);
+        const normalizedValue = encodeURIComponent(groupValue);
+        pathTokens.push(`${normalizedColumn}=${normalizedValue}`);
+        const pathKey = pathTokens.join("::");
+
+        let groupId = groupIdByPath.get(pathKey);
+        if (!groupId) {
+          groupId = `__ai_group__${pathKey}`;
+          groupIdByPath.set(pathKey, groupId);
+
+          groupedRows.push({
+            ...pathValues,
+            id: groupId,
+            [AI_GROUP_ROW_ID_KEY]: groupId,
+            [AI_GROUP_PARENT_ID_KEY]: parentId,
+            [AI_GROUP_HEADER_KEY]: true,
+            [AI_GROUP_VALUE_KEY]: groupValue,
+            [AI_GROUP_COLUMN_KEY]: column,
+            [AI_GROUP_LEVEL_KEY]: level,
+            [firstGroupedDisplayColumnKey]: groupValue,
+            [column]: groupValue,
+          });
+        }
+
+        parentId = groupId;
+      });
+
+      const rowRecord = row as Record<string, unknown>;
+      groupedRows.push({
+        ...rowRecord,
+        [AI_GROUP_ROW_ID_KEY]: resolveRowId(row, index),
+        [AI_GROUP_PARENT_ID_KEY]: parentId,
+        [AI_GROUP_HEADER_KEY]: false,
+        [AI_GROUP_COLUMN_KEY]: promptGroupColumns[promptGroupColumns.length - 1],
+        [AI_GROUP_LEVEL_KEY]: promptGroupColumns.length,
+      });
+    });
+
+    return groupedRows as T[];
+  }, [aiHierarchyEnabled, firstGroupedDisplayColumnKey, promptGroupColumns, resolveRowId, tableData]);
+
+  const effectiveTreeConfig = useMemo<TreeConfig<T> | undefined>(() => {
+    if (hasExplicitTreeConfig) return tree;
+    if (!aiHierarchyEnabled || promptGroupColumns.length === 0) return undefined;
+
+    return {
+      getId: (row) => {
+        const candidate = (row as Record<string, unknown>)[AI_GROUP_ROW_ID_KEY];
+        if (typeof candidate === "string" || typeof candidate === "number") {
+          return candidate;
+        }
+        return resolveRowId(row, -1);
+      },
+      getParentId: (row) => {
+        const candidate =
+          (row as Record<string, unknown>)[AI_GROUP_PARENT_ID_KEY];
+        return typeof candidate === "string" || typeof candidate === "number"
+          ? candidate
+          : undefined;
+      },
+      defaultExpanded: true,
+      expansionMode: "multiple",
+      indentSize: tree?.indentSize ?? 16,
+    };
+  }, [
+    aiHierarchyEnabled,
+    hasExplicitTreeConfig,
+    promptGroupColumns,
+    resolveRowId,
     tree,
+  ]);
+
+  const treeEnabled = Boolean(
+    effectiveTreeConfig &&
+      ((typeof effectiveTreeConfig.childrenKey === "string" &&
+        effectiveTreeConfig.childrenKey.trim().length > 0) ||
+        typeof effectiveTreeConfig.getParentId === "function"),
+  );
+  const treeIndentSize = effectiveTreeConfig?.indentSize ?? 16;
+  const treePlugin = useTreeFeaturePlugin<T>({
+    tree: effectiveTreeConfig,
   });
   const filteringPlugin = useFilteringFeaturePlugin<T>({
     columnFilters: activeFilters as ColumnFilters,
     globalFilter: searchTerm,
+    promptFilters,
     getValue,
   });
   const sortingPlugin = useSortingFeaturePlugin<T>({
-    sortConfig,
+    sortConfig: effectiveSortConfig,
     enabled: sortable,
     getValue,
   });
+  const aiGroupingPlugin = useMemo<FeaturePlugin<T>>(
+    () => ({
+      name: "aiGrouping",
+      priority: FEATURE_PLUGIN_PRIORITY.aiGrouping,
+      transformRows: (rows) => {
+        if (!aiHierarchyEnabled || promptGroupColumns.length === 0) return rows;
+        return rows.map((row) => {
+          const original = row.original as Record<string, unknown>;
+          const isGroupHeader = original[AI_GROUP_HEADER_KEY] === true;
+          if (!isGroupHeader) return row;
+          const level = Number(original[AI_GROUP_LEVEL_KEY]);
+
+          return {
+            ...row,
+            meta: {
+              ...row.meta,
+              aiGroupHeader: true,
+              aiGroupColumn: String(original[AI_GROUP_COLUMN_KEY] ?? ""),
+              aiGroupValue: String(original[AI_GROUP_VALUE_KEY] ?? ""),
+              aiGroupLevel: Number.isFinite(level) ? level : 0,
+            },
+          };
+        });
+      },
+      onCellRender: (ctx) => {
+        if (!aiHierarchyEnabled || promptGroupColumns.length === 0) return undefined;
+        if (ctx.rowMeta.aiGroupHeader !== true) return undefined;
+
+        const isGroupingLabelColumn = ctx.columnKey === firstGroupedDisplayColumnKey;
+        const groupLabel =
+          String(ctx.rowMeta.aiGroupValue ?? "") || String(ctx.value ?? "Group");
+
+        return {
+          className:
+            "font-semibold text-[var(--rg-text-primary)] bg-[var(--rg-bg-muted)]",
+          blockEdit: true,
+          render: () => (isGroupingLabelColumn ? groupLabel : null),
+        };
+      },
+      getPublicApi: () => ({
+        getGroupColumn: () => (aiHierarchyEnabled ? promptGroupColumns[0] ?? null : null),
+        getGroupColumns: () => (aiHierarchyEnabled ? [...promptGroupColumns] : []),
+        isHierarchyEnabled: () => aiHierarchyEnabled,
+      }),
+    }),
+    [
+      aiHierarchyEnabled,
+      firstGroupedDisplayColumnKey,
+      promptGroupColumns,
+    ],
+  );
+  const aiLimitPlugin = useMemo<FeaturePlugin<T>>(
+    () => ({
+      name: "aiLimit",
+      priority: FEATURE_PLUGIN_PRIORITY.aiLimit,
+      transformRows: (rows) => {
+        const limit = promptLimitAction?.count ?? null;
+        if (!limit || limit < 1) return rows;
+        return rows.slice(0, limit);
+      },
+      getPublicApi: () => ({
+        getLimit: () => promptLimitAction?.count ?? null,
+      }),
+    }),
+    [promptLimitAction],
+  );
   const rowReorderPlugin = useRowReorderFeaturePlugin<T>({
-    enabled: rowReorderable && !sortConfig.key && !treeEnabled,
+    enabled: rowReorderable && !effectiveSortConfig.key && !treeEnabled,
   });
   const paginationPlugin = usePaginationFeaturePlugin<T>({
     enabled: pagination,
@@ -709,7 +962,9 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       treePlugin,
       filteringPlugin,
       sortingPlugin,
+      aiGroupingPlugin,
       rowReorderPlugin,
+      aiLimitPlugin,
       paginationPlugin,
       rulesPlugin,
       workflowPlugin,
@@ -719,7 +974,9 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       treePlugin,
       filteringPlugin,
       sortingPlugin,
+      aiGroupingPlugin,
       rowReorderPlugin,
+      aiLimitPlugin,
       paginationPlugin,
       rulesPlugin,
       workflowPlugin,
@@ -806,12 +1063,26 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       getRowId: resolveRowId,
       getValue,
       updateCell,
+      resetPromptActions,
+      setFilter: setPromptFilterAction,
+      setSort: setPromptSortAction,
+      setGroup: setPromptGroupAction,
+      setLimit: setPromptLimitAction,
     }),
-    [getValue, resolveRowId, updateCell],
+    [
+      getValue,
+      resetPromptActions,
+      resolveRowId,
+      setPromptFilterAction,
+      setPromptGroupAction,
+      setPromptLimitAction,
+      setPromptSortAction,
+      updateCell,
+    ],
   );
 
   const { rows: viewRows, pluginApis: pluginApiMap } = useFeaturePipeline<T>({
-    data: tableData,
+    data: pipelineData,
     columns: orderedColumns,
     plugins: orderedPlugins,
     options: props,
@@ -873,6 +1144,10 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     }
   }, [currentPage, loading, pagination, rowsPerPage, totalRowCount]);
 
+  const pluginAbove = useMemo(
+    () => orderedPlugins.map((plugin) => plugin.renderAbove?.()),
+    [orderedPlugins],
+  );
   const pluginOverlays = useMemo(
     () => legacyPlugins.map((plugin) => plugin.hooks?.renderOverlay?.()),
     [legacyPlugins],
@@ -1116,7 +1391,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     return [...new Set(values)];
   };
 
-  const canReorderRows = rowReorderable && !sortConfig.key && !treeEnabled;
+  const canReorderRows = rowReorderable && !effectiveSortConfig.key && !treeEnabled;
   const showRowHandle = rowReorderable && showRowDragHandle && !treeEnabled;
   const rowHandleWidth = 36;
 
@@ -1335,6 +1610,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
   const clearAllFilters = () => {
     setActiveFilters({});
+    setPromptFilters([]);
     isUserAction.current = true; // User action
     setCurrentPage(1);
   };
@@ -1472,6 +1748,11 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       }`}
     >
       <div ref={containerRef} className="w-full relative">
+        {pluginAbove.map((node, index) =>
+          node ? (
+            <React.Fragment key={`rg-above-${index}`}>{node}</React.Fragment>
+          ) : null,
+        )}
         {/* Search */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-2 sm:gap-3 mt-4">
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full">
@@ -1640,8 +1921,8 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                               {col.label}
                             </span>
                             {sortable && col.sortable !== false ? (
-                              sortConfig.key === String(col.key) ? (
-                                sortConfig.direction === "asc" ? (
+                              effectiveSortConfig.key === String(col.key) ? (
+                                effectiveSortConfig.direction === "asc" ? (
                                   <ArrowUp
                                     size={13}
                                     className="text-primary-400 flex-shrink-0"
