@@ -1,32 +1,30 @@
 import React from "react";
 import AIPromptBar from "../components/AIPromptBar";
-import type { FeaturePlugin, GridApi, GridContext } from "./types";
+import { parsePrompt, validatePromptResult } from "../parser/promptParser";
 import type {
   AIProvider,
-  AIResponse,
   GridAction,
   GridSchema,
   GridSchemaColumnType,
-} from "../types/ai";
-import {
-  buildAIPromptSystemMessage,
-  parseAndValidateAIResponse,
-} from "../types/ai";
+  PromptInterpreter,
+  PromptResult,
+} from "../types/aiPromptTypes";
+import type { FeaturePlugin, GridApi, GridContext } from "./types";
 
 export type AIPromptPluginOptions<T> = {
-  provider: AIProvider;
+  provider?: AIProvider;
+  parser?: PromptInterpreter;
   placeholder?: string;
+  suggestions?: string[];
   examples?: string[];
-  buildSystemPrompt?: (schema: GridSchema) => string;
-  onRawResponse?: (payload: string | AIResponse) => void;
-  onActionsApplied?: (response: AIResponse) => void;
+  onActionsApplied?: (result: PromptResult) => void;
   onError?: (error: Error) => void;
 };
 
 export type AIPromptPluginApi = {
-  runPrompt: (prompt: string) => Promise<AIResponse>;
-  getLastRawResponse: () => string | AIResponse | null;
-  getLastResponse: () => AIResponse | null;
+  runPrompt: (prompt: string) => Promise<PromptResult>;
+  getLastResult: () => PromptResult | null;
+  getLastResponse: () => PromptResult | null;
   getLastError: () => string | null;
 };
 
@@ -85,29 +83,37 @@ const dispatchAction = <T,>(api: GridApi<T>, action: GridAction): void => {
     api.setGroup?.(action);
     return;
   }
-  api.setLimit?.(action);
+  if (action.type === "limit") {
+    api.setLimit?.(action);
+    return;
+  }
+  if (!api.setAggregate) {
+    throw new Error(
+      "Aggregate prompt action is not supported on this RGGrid instance.",
+    );
+  }
+  api.setAggregate(action);
 };
 
 const toError = (error: unknown): Error => {
   if (error instanceof Error) return error;
-  return new Error("AI prompt request failed.");
+  return new Error("Prompt interpretation failed.");
 };
 
 export const aiPromptPlugin = <T extends Record<string, unknown>>({
   provider,
+  parser = parsePrompt,
   placeholder,
+  suggestions,
   examples,
-  buildSystemPrompt = buildAIPromptSystemMessage,
-  onRawResponse,
   onActionsApplied,
   onError,
-}: AIPromptPluginOptions<T>): FeaturePlugin<T> => {
+}: AIPromptPluginOptions<T> = {}): FeaturePlugin<T> => {
   let gridContext: GridContext<T> | null = null;
-  let lastRawResponse: string | AIResponse | null = null;
-  let lastResponse: AIResponse | null = null;
+  let lastResult: PromptResult | null = null;
   let lastError: string | null = null;
 
-  const runPrompt = async (prompt: string): Promise<AIResponse> => {
+  const runPrompt = async (prompt: string): Promise<PromptResult> => {
     if (!gridContext) {
       throw new Error("AI prompt plugin has not been initialized yet.");
     }
@@ -116,24 +122,24 @@ export const aiPromptPlugin = <T extends Record<string, unknown>>({
 
     try {
       const schema = buildSchema(gridContext);
-      const payload = await provider.complete({
-        systemPrompt: buildSystemPrompt(schema),
-        userPrompt: prompt,
-        schema,
-      });
-      lastRawResponse = payload;
-      onRawResponse?.(payload);
+      const localResult = validatePromptResult(parser(prompt, schema), schema);
+      const localMatched = localResult.actions.length > 0;
 
-      const response = parseAndValidateAIResponse(payload, schema);
+      const result = localMatched
+        ? localResult
+        : provider
+          ? validatePromptResult(await provider.interpret(prompt, schema), schema)
+          : localResult;
+
       gridContext.api.resetPromptActions?.();
-      response.actions.forEach((action) => {
+      result.actions.forEach((action) => {
         dispatchAction(gridContext!.api, action);
       });
 
-      lastResponse = response;
+      lastResult = result;
       lastError = null;
-      onActionsApplied?.(response);
-      return response;
+      onActionsApplied?.(result);
+      return result;
     } catch (error) {
       const resolvedError = toError(error);
       lastError = resolvedError.message;
@@ -151,13 +157,14 @@ export const aiPromptPlugin = <T extends Record<string, unknown>>({
       React.createElement(AIPromptBar, {
         onSubmitPrompt: runPrompt,
         placeholder,
-        examples,
+        suggestions: suggestions ?? examples,
       }),
     getPublicApi: (): AIPromptPluginApi => ({
       runPrompt,
-      getLastRawResponse: () => lastRawResponse,
-      getLastResponse: () => lastResponse,
+      getLastResult: () => lastResult,
+      getLastResponse: () => lastResult,
       getLastError: () => lastError,
     }),
   };
 };
+

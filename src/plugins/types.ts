@@ -1,11 +1,12 @@
 import type React from "react";
 import type { AdvancedTableProps, Column } from "../components/advancedTable";
 import type {
+  AIAggregateAction,
   AIFilterAction,
   AIGroupAction,
   AILimitAction,
   AISortAction,
-} from "../types/ai";
+} from "../types/aiPromptTypes";
 
 export type CoreRow<T> = {
   id: string | number;
@@ -35,6 +36,7 @@ export type GridApi<T> = {
   setSort?: (sort: AISortAction) => void;
   setGroup?: (group: AIGroupAction) => void;
   setLimit?: (limit: AILimitAction) => void;
+  setAggregate?: (aggregate: AIAggregateAction) => void;
 };
 
 export type GridContext<T> = {

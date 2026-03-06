@@ -1,30 +1,41 @@
 import React, { useState } from "react";
 import { Input } from "./input";
-import { DEFAULT_AI_PROMPT_EXAMPLES } from "../types/ai";
+import type { PromptResult } from "../types/aiPromptTypes";
+import { DEFAULT_AI_PROMPT_SUGGESTIONS } from "../types/aiPromptTypes";
 
 export type AIPromptBarProps = {
-  onSubmitPrompt: (prompt: string) => Promise<unknown>;
+  onSubmitPrompt: (prompt: string) => Promise<PromptResult>;
   placeholder?: string;
+  suggestions?: string[];
   examples?: string[];
 };
 
-const DEFAULT_PLACEHOLDER = "Search / Ask about your data...";
+const DEFAULT_PLACEHOLDER = "Ask about your data...";
 
 const resolveErrorMessage = (error: unknown): string => {
   if (error instanceof Error && error.message.trim().length > 0) {
     return error.message;
   }
-  return "Unable to apply AI actions. Please try another prompt.";
+  return "Unable to apply prompt actions. Try another query.";
 };
 
 export const AIPromptBar = ({
   onSubmitPrompt,
   placeholder = DEFAULT_PLACEHOLDER,
-  examples = DEFAULT_AI_PROMPT_EXAMPLES,
+  suggestions,
+  examples,
 }: AIPromptBarProps) => {
   const [prompt, setPrompt] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string[]>([]);
+
+  const examplePrompts =
+    suggestions && suggestions.length > 0
+      ? suggestions
+      : examples && examples.length > 0
+        ? examples
+        : DEFAULT_AI_PROMPT_SUGGESTIONS;
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -35,8 +46,10 @@ export const AIPromptBar = ({
     setError(null);
 
     try {
-      await onSubmitPrompt(nextPrompt);
+      const result = await onSubmitPrompt(nextPrompt);
+      setFeedback(result.feedback);
     } catch (submitError) {
+      setFeedback([]);
       setError(resolveErrorMessage(submitError));
     } finally {
       setIsSubmitting(false);
@@ -55,7 +68,7 @@ export const AIPromptBar = ({
           placeholder={placeholder}
           className="h-10 sm:h-11 text-sm"
           containerClass="flex-1"
-          aria-label="Ask AI about your grid data"
+          aria-label="Ask about your data"
         />
         <button
           type="submit"
@@ -66,6 +79,19 @@ export const AIPromptBar = ({
         </button>
       </form>
 
+      {feedback.length > 0 ? (
+        <ul className="mt-3 space-y-1 text-xs sm:text-sm text-dark-300">
+          {feedback.map((line) => (
+            <li key={line} className="flex items-start gap-2">
+              <span aria-hidden="true" className="text-green-700">
+                ✓
+              </span>
+              <span>{line}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
       {error ? (
         <p className="mt-2 text-xs text-red-200" role="alert">
           {error}
@@ -74,10 +100,10 @@ export const AIPromptBar = ({
 
       <div className="mt-3">
         <p className="text-[11px] sm:text-xs font-semibold text-grey-300 uppercase tracking-wider">
-          Examples
+          Suggestions
         </p>
         <ul className="mt-2 space-y-1 text-xs sm:text-sm text-grey-300">
-          {examples.map((example) => (
+          {examplePrompts.map((example) => (
             <li key={example} className="flex items-start gap-2">
               <span aria-hidden="true">•</span>
               <button

@@ -2,7 +2,7 @@ import { useMemo, useRef } from "react";
 import { FEATURE_PLUGIN_PRIORITY } from "../priorities";
 import { defaultGetValue, flattenObjectValues } from "../utils/objectAccess";
 import type { CoreRow, FeaturePlugin } from "../../plugins/types";
-import type { AIFilterAction } from "../../types/ai";
+import type { AIFilterAction } from "../../types/aiPromptTypes";
 import { getTreeParentIdFromMeta, isTreeCoreRow } from "../tree/types";
 
 export type ColumnFilters = Record<string, string[]>;
@@ -101,7 +101,9 @@ const matchesPromptFilter = (cellValue: unknown, filter: AIFilterAction): boolea
     const candidateNumber = normalizeNumber(candidate);
     if (candidateNumber === null) return false;
     if (filter.operator === ">") return candidateNumber > expected;
-    return candidateNumber < expected;
+    if (filter.operator === "<") return candidateNumber < expected;
+    if (filter.operator === ">=") return candidateNumber >= expected;
+    return candidateNumber <= expected;
   });
 };
 

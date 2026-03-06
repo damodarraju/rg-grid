@@ -1,47 +1,55 @@
 import React, { ReactElement } from 'react';
 import * as react_jsx_runtime from 'react/jsx-runtime';
 
-type GridFilterOperator = "equals" | ">" | "<" | "contains";
-type AIFilterAction = {
+type GridFilterOperator$1 = "equals" | ">" | "<" | ">=" | "<=" | "contains";
+type FilterGridAction = {
     type: "filter";
     column: string;
-    operator: GridFilterOperator;
+    operator: GridFilterOperator$1;
     value: unknown;
 };
-type AISortAction = {
+type SortGridAction = {
     type: "sort";
     column: string;
     direction: "asc" | "desc";
 };
-type AIGroupAction = {
+type GroupGridAction = {
     type: "group";
-    column: string;
+    columns: string[];
 };
-type AILimitAction = {
+type LimitGridAction = {
     type: "limit";
     count: number;
 };
-type GridAction = AIFilterAction | AISortAction | AIGroupAction | AILimitAction;
-type AIResponse = {
-    actions: GridAction[];
+type AggregateGridAction = {
+    type: "aggregate";
+    column: string;
+    fn: "sum" | "avg" | "min" | "max";
+    groupBy?: string;
 };
-type GridSchemaColumnType = "string" | "number" | "boolean" | "date" | "unknown";
-type GridSchemaColumn = {
+type GridAction$1 = FilterGridAction | SortGridAction | GroupGridAction | LimitGridAction | AggregateGridAction;
+type PromptResult = {
+    actions: GridAction$1[];
+    feedback: string[];
+};
+type AIFilterAction$1 = FilterGridAction;
+type AISortAction$1 = SortGridAction;
+type AIGroupAction$1 = GroupGridAction;
+type AILimitAction$1 = LimitGridAction;
+type AIAggregateAction = AggregateGridAction;
+type AIResponse$1 = PromptResult;
+type GridSchemaColumnType$1 = "string" | "number" | "boolean" | "date" | "unknown";
+type GridSchemaColumn$1 = {
     key: string;
-    type: GridSchemaColumnType;
+    type: GridSchemaColumnType$1;
 };
-type GridSchema = {
-    columns: GridSchemaColumn[];
+type GridSchema$1 = {
+    columns: GridSchemaColumn$1[];
 };
-type AIProviderRequest = {
-    systemPrompt: string;
-    userPrompt: string;
-    schema: GridSchema;
+type AIProvider$1 = {
+    interpret: (prompt: string, schema: GridSchema$1) => Promise<PromptResult>;
 };
-type AIProvider = {
-    name?: string;
-    complete: (request: AIProviderRequest) => Promise<string | AIResponse>;
-};
+type PromptInterpreter = (prompt: string, schema: GridSchema$1) => PromptResult;
 
 type CoreRow<T> = {
     id: string | number;
@@ -63,10 +71,11 @@ type GridApi<T> = {
         nextRow: T;
     } | null;
     resetPromptActions?: () => void;
-    setFilter?: (filter: AIFilterAction) => void;
-    setSort?: (sort: AISortAction) => void;
-    setGroup?: (group: AIGroupAction) => void;
-    setLimit?: (limit: AILimitAction) => void;
+    setFilter?: (filter: AIFilterAction$1) => void;
+    setSort?: (sort: AISortAction$1) => void;
+    setGroup?: (group: AIGroupAction$1) => void;
+    setLimit?: (limit: AILimitAction$1) => void;
+    setAggregate?: (aggregate: AIAggregateAction) => void;
 };
 type GridContext<T> = {
     columns: Column<T>[];
@@ -370,7 +379,7 @@ type ColumnFilters = Record<string, string[]>;
 type FilteringPluginOptions<T> = {
     columnFilters: ColumnFilters;
     globalFilter?: string;
-    promptFilters?: AIFilterAction[];
+    promptFilters?: AIFilterAction$1[];
     getValue?: (row: T, columnKey: string) => unknown;
 };
 declare const useFilteringFeaturePlugin: <T>({ columnFilters, globalFilter, promptFilters, getValue, }: FilteringPluginOptions<T>) => FeaturePlugin<T>;
@@ -423,21 +432,63 @@ type WorkflowFeaturePluginOptions<T> = {
 declare const useWorkflowFeaturePlugin: <T>({ workflow, onStateChange, getValue, }: WorkflowFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
 type AIPromptPluginOptions<T> = {
-    provider: AIProvider;
+    provider?: AIProvider$1;
+    parser?: PromptInterpreter;
     placeholder?: string;
+    suggestions?: string[];
     examples?: string[];
-    buildSystemPrompt?: (schema: GridSchema) => string;
-    onRawResponse?: (payload: string | AIResponse) => void;
-    onActionsApplied?: (response: AIResponse) => void;
+    onActionsApplied?: (result: PromptResult) => void;
     onError?: (error: Error) => void;
 };
 type AIPromptPluginApi = {
-    runPrompt: (prompt: string) => Promise<AIResponse>;
-    getLastRawResponse: () => string | AIResponse | null;
-    getLastResponse: () => AIResponse | null;
+    runPrompt: (prompt: string) => Promise<PromptResult>;
+    getLastResult: () => PromptResult | null;
+    getLastResponse: () => PromptResult | null;
     getLastError: () => string | null;
 };
-declare const aiPromptPlugin: <T extends Record<string, unknown>>({ provider, placeholder, examples, buildSystemPrompt, onRawResponse, onActionsApplied, onError, }: AIPromptPluginOptions<T>) => FeaturePlugin<T>;
+declare const aiPromptPlugin: <T extends Record<string, unknown>>({ provider, parser, placeholder, suggestions, examples, onActionsApplied, onError, }?: AIPromptPluginOptions<T>) => FeaturePlugin<T>;
+
+type GridFilterOperator = "equals" | ">" | "<" | "contains";
+type AIFilterAction = {
+    type: "filter";
+    column: string;
+    operator: GridFilterOperator;
+    value: unknown;
+};
+type AISortAction = {
+    type: "sort";
+    column: string;
+    direction: "asc" | "desc";
+};
+type AIGroupAction = {
+    type: "group";
+    column: string;
+};
+type AILimitAction = {
+    type: "limit";
+    count: number;
+};
+type GridAction = AIFilterAction | AISortAction | AIGroupAction | AILimitAction;
+type AIResponse = {
+    actions: GridAction[];
+};
+type GridSchemaColumnType = "string" | "number" | "boolean" | "date" | "unknown";
+type GridSchemaColumn = {
+    key: string;
+    type: GridSchemaColumnType;
+};
+type GridSchema = {
+    columns: GridSchemaColumn[];
+};
+type AIProviderRequest = {
+    systemPrompt: string;
+    userPrompt: string;
+    schema: GridSchema;
+};
+type AIProvider = {
+    name?: string;
+    complete: (request: AIProviderRequest) => Promise<string | AIResponse>;
+};
 
 type SupportedAIProvider = "openai" | "groq" | "gemini" | "huggingface";
 type OpenAIProviderOptions = {
@@ -480,10 +531,47 @@ declare const resolveAIProviderFromEnv: (options?: Pick<CreateAIProviderFromEnvO
 declare const createAIProviderFromEnv: (options?: CreateAIProviderFromEnvOptions) => AIProvider;
 
 type AIPromptBarProps = {
-    onSubmitPrompt: (prompt: string) => Promise<unknown>;
+    onSubmitPrompt: (prompt: string) => Promise<PromptResult>;
     placeholder?: string;
+    suggestions?: string[];
     examples?: string[];
 };
-declare const AIPromptBar: ({ onSubmitPrompt, placeholder, examples, }: AIPromptBarProps) => react_jsx_runtime.JSX.Element;
+declare const AIPromptBar: ({ onSubmitPrompt, placeholder, suggestions, examples, }: AIPromptBarProps) => react_jsx_runtime.JSX.Element;
 
-export { type AIFilterAction, type AIGroupAction, type AILimitAction, AIPromptBar, type AIPromptPluginApi, type AIPromptPluginOptions, type AIProvider, type AIProviderRequest, type AIResponse, type AISortAction, AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, type CreateAIProviderFromEnvOptions, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GeminiProviderOptions, type GridAction, type GridApi, type GridContext, type GridFilterOperator, type GridPlugin, type GridPluginHooks, type GridRulesState, type GridSchema, type GridSchemaColumn, type GridSchemaColumnType, type GroqProviderOptions, type HuggingFaceProviderOptions, type LegacyGridPlugin, type OpenAIProviderOptions, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type SupportedAIProvider, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, aiPromptPlugin, createAIProviderFromEnv, geminiProvider, groqProvider, huggingFaceProvider, openAIProvider, resolveAIProviderFromEnv, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin };
+type ColumnMatcher = {
+    key: string;
+    type: GridSchemaColumnType$1;
+    aliases: string[];
+};
+type ColumnFilterOptions = {
+    types?: GridSchemaColumnType$1[];
+};
+type PromptRuleContext = {
+    prompt: string;
+    normalizedPrompt: string;
+    schema: GridSchema$1;
+    columns: ColumnMatcher[];
+    findColumn: (text: string, options?: ColumnFilterOptions) => string | null;
+    findColumnsInOrder: (text: string, options?: ColumnFilterOptions) => string[];
+    getFirstColumnByType: (types: GridSchemaColumnType$1[]) => string | null;
+    getPreferredFromColumn: () => string | null;
+};
+type PromptRuleAccumulator = {
+    addFilter: (action: AIFilterAction$1) => void;
+    setSort: (action: AISortAction$1) => void;
+    setGroup: (action: AIGroupAction$1) => void;
+    setLimit: (action: AILimitAction$1) => void;
+    setAggregate: (action: AIAggregateAction) => void;
+    addFeedback: (message: string) => void;
+    hasActionType: (type: GridAction$1["type"]) => boolean;
+    getGroupColumns: () => string[];
+};
+type PromptRule = (ctx: PromptRuleContext, acc: PromptRuleAccumulator) => void;
+declare const createPromptRuleContext: (prompt: string, schema: GridSchema$1) => PromptRuleContext;
+declare const DEFAULT_PROMPT_RULES: PromptRule[];
+
+declare const buildFeedbackFromActions: (actions: GridAction$1[]) => string[];
+declare const validatePromptResult: (result: unknown, schema: GridSchema$1) => PromptResult;
+declare const parsePrompt: (prompt: string, schema: GridSchema$1, rules?: PromptRule[]) => PromptResult;
+
+export { type AIAggregateAction, type AIFilterAction$1 as AIFilterAction, type AIGroupAction$1 as AIGroupAction, type AILimitAction$1 as AILimitAction, AIPromptBar, type AIPromptPluginApi, type AIPromptPluginOptions, type AIProvider$1 as AIProvider, type AIProviderRequest, type AIResponse$1 as AIResponse, type AISortAction$1 as AISortAction, AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, type CreateAIProviderFromEnvOptions, DEFAULT_PROMPT_RULES, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GeminiProviderOptions, type GridAction$1 as GridAction, type GridApi, type GridContext, type GridFilterOperator$1 as GridFilterOperator, type GridPlugin, type GridPluginHooks, type GridRulesState, type GridSchema$1 as GridSchema, type GridSchemaColumn$1 as GridSchemaColumn, type GridSchemaColumnType$1 as GridSchemaColumnType, type GroqProviderOptions, type HuggingFaceProviderOptions, type LegacyGridPlugin, type OpenAIProviderOptions, type PromptInterpreter, type PromptResult, type PromptRule, type PromptRuleAccumulator, type PromptRuleContext, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type SupportedAIProvider, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, aiPromptPlugin, buildFeedbackFromActions, createAIProviderFromEnv, createPromptRuleContext, geminiProvider, groqProvider, huggingFaceProvider, openAIProvider, parsePrompt, resolveAIProviderFromEnv, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin, validatePromptResult };

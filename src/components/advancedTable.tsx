@@ -60,11 +60,12 @@ import { useAuditPlugin } from "../plugins/auditPlugin";
 import { useWorkflowPlugin } from "../plugins/workflowPlugin";
 import { FEATURE_PLUGIN_PRIORITY } from "../features/priorities";
 import type {
+  AIAggregateAction,
   AIFilterAction,
   AIGroupAction,
   AILimitAction,
   AISortAction,
-} from "../types/ai";
+} from "../types/aiPromptTypes";
 
 export type Column<T> = {
   key: keyof T | string;
@@ -125,6 +126,9 @@ const AI_GROUP_HEADER_KEY = "__rgAiGroupHeader";
 const AI_GROUP_VALUE_KEY = "__rgAiGroupValue";
 const AI_GROUP_COLUMN_KEY = "__rgAiGroupColumn";
 const AI_GROUP_LEVEL_KEY = "__rgAiGroupLevel";
+const AI_GROUP_PATH_KEY = "__rgAiGroupPath";
+const AI_AGGREGATE_COLUMN_KEY = "__rgAiAggregateColumn";
+const AI_AGGREGATE_FN_KEY = "__rgAiAggregateFn";
 
 // Helper: Get nested value safely
 const getValue = (obj: unknown, key: string): unknown => {
@@ -179,6 +183,51 @@ const coerceValue = (raw: string, previous: unknown): unknown => {
     if (normalized === "false" || normalized === "0") return false;
   }
   return raw;
+};
+
+type AggregateBucket = {
+  sum: number;
+  count: number;
+  min: number;
+  max: number;
+};
+
+const toNumericValue = (value: unknown): number | null => {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+const readAggregateValue = (
+  bucket: AggregateBucket,
+  fn: AIAggregateAction["fn"],
+): number => {
+  if (fn === "sum") return bucket.sum;
+  if (fn === "avg") return bucket.count > 0 ? bucket.sum / bucket.count : 0;
+  if (fn === "min") return bucket.min;
+  return bucket.max;
+};
+
+const formatAggregateValue = (value: unknown): string | null => {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Number.isInteger(value) ? value.toLocaleString() : value.toFixed(2);
+  }
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return Number.isInteger(parsed)
+        ? parsed.toLocaleString()
+        : parsed.toFixed(2);
+    }
+    return value;
+  }
+  return null;
 };
 
 type WorkflowTone = "success" | "warning" | "danger" | "info" | "neutral";
@@ -366,11 +415,12 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     null,
   );
   const [promptFilters, setPromptFilters] = useState<AIFilterAction[]>([]);
-  const [promptGroupActions, setPromptGroupActions] = useState<AIGroupAction[]>(
-    [],
-  );
+  const [promptGroupColumns, setPromptGroupColumns] = useState<string[]>([]);
   const [promptLimitAction, setPromptLimitActionState] =
     useState<AILimitAction | null>(null);
+  const [promptAggregateAction, setPromptAggregateActionState] =
+    useState<AIAggregateAction | null>(null);
+  const [promptTreeVersion, setPromptTreeVersion] = useState(0);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
   const [originalColumnWidths, setOriginalColumnWidths] = useState<
     Record<string, number>
@@ -674,8 +724,10 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   const resetPromptActions = useCallback(() => {
     setPromptFilters([]);
     setPromptSortConfig(null);
-    setPromptGroupActions([]);
+    setPromptGroupColumns([]);
     setPromptLimitActionState(null);
+    setPromptAggregateActionState(null);
+    setPromptTreeVersion((version) => version + 1);
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
@@ -693,12 +745,20 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   }, []);
 
   const setPromptGroupAction = useCallback((action: AIGroupAction) => {
-    const column = action.column.trim();
-    if (!column) return;
+    const nextColumns = action.columns
+      .map((column) => column.trim())
+      .filter(Boolean);
+    if (nextColumns.length === 0) return;
 
-    setPromptGroupActions((prev) => {
-      if (prev.some((entry) => entry.column === column)) return prev;
-      return [...prev, { type: "group", column }];
+    setPromptGroupColumns(() => {
+      const seen = new Set<string>();
+      const merged: string[] = [];
+      nextColumns.forEach((column) => {
+        if (seen.has(column)) return;
+        seen.add(column);
+        merged.push(column);
+      });
+      return merged;
     });
     isUserAction.current = true;
     setCurrentPage(1);
@@ -710,13 +770,34 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     setCurrentPage(1);
   }, []);
 
+  const setPromptAggregateAction = useCallback((action: AIAggregateAction) => {
+    const normalizedColumn = action.column.trim();
+    if (!normalizedColumn) return;
+
+    setPromptAggregateActionState({
+      type: "aggregate",
+      column: normalizedColumn,
+      fn: action.fn,
+      groupBy: action.groupBy?.trim() || undefined,
+    });
+    if (action.groupBy?.trim()) {
+      setPromptGroupColumns((prev) => {
+        if (prev.includes(action.groupBy!.trim())) return prev;
+        return [...prev, action.groupBy!.trim()];
+      });
+    }
+    isUserAction.current = true;
+    setCurrentPage(1);
+  }, []);
+
   // Sorting
   const handleSort = (colKey: string) => {
     if (!sortable) return;
 
     // Manual sorting takes precedence over AI-generated sort/group.
     setPromptSortConfig(null);
-    setPromptGroupActions([]);
+    setPromptGroupColumns([]);
+    setPromptAggregateActionState(null);
 
     if (effectiveSortConfig.key === colKey) {
       if (effectiveSortConfig.direction === "asc") {
@@ -734,40 +815,121 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       ((typeof tree.childrenKey === "string" && tree.childrenKey.trim().length > 0) ||
         typeof tree.getParentId === "function"),
   );
-  const promptGroupColumns = useMemo(() => {
-    const seenColumns = new Set<string>();
-    const columns: string[] = [];
+  const effectivePromptGroupColumns = useMemo(() => {
+    if (promptGroupColumns.length <= 1 || tableData.length === 0) {
+      return promptGroupColumns;
+    }
 
-    promptGroupActions.forEach((action) => {
-      const column = action.column.trim();
-      if (!column || seenColumns.has(column)) return;
-      seenColumns.add(column);
-      columns.push(column);
-    });
+    let columns = [...promptGroupColumns];
+    while (columns.length > 1) {
+      const leafColumn = columns[columns.length - 1];
+      const parentColumns = columns.slice(0, -1);
+      const pairCounts = new Map<string, number>();
+
+      tableData.forEach((row) => {
+        const parentPath = parentColumns
+          .map((column) => {
+            const raw = getValue(row, column);
+            const normalized =
+              raw === null || raw === undefined ? "(empty)" : String(raw);
+            return `${encodeURIComponent(column)}=${encodeURIComponent(normalized)}`;
+          })
+          .join("::");
+        const leafRaw = getValue(row, leafColumn);
+        const leafValue =
+          leafRaw === null || leafRaw === undefined ? "(empty)" : String(leafRaw);
+        const pairKey = `${parentPath}::${encodeURIComponent(leafValue)}`;
+        pairCounts.set(pairKey, (pairCounts.get(pairKey) ?? 0) + 1);
+      });
+
+      const hasMeaningfulLeafGrouping = [...pairCounts.values()].some(
+        (count) => count > 1,
+      );
+      if (hasMeaningfulLeafGrouping) {
+        break;
+      }
+
+      columns = parentColumns;
+    }
 
     return columns;
-  }, [promptGroupActions]);
+  }, [promptGroupColumns, tableData]);
   const aiHierarchyEnabled =
-    !hasExplicitTreeConfig && promptGroupColumns.length > 0;
+    !hasExplicitTreeConfig && effectivePromptGroupColumns.length > 0;
   const firstGroupedDisplayColumnKey = String(
     orderedColumns[0]?.key ??
       safeColumns[0]?.key ??
-      promptGroupColumns[0] ??
+      effectivePromptGroupColumns[0] ??
       "",
   );
 
   const pipelineData = useMemo<T[]>(() => {
-    if (!aiHierarchyEnabled || promptGroupColumns.length === 0) return tableData;
+    const hasGrouping = aiHierarchyEnabled && effectivePromptGroupColumns.length > 0;
+    const aggregateAction = promptAggregateAction;
+
+    if (!hasGrouping) {
+      if (!aggregateAction || !tableData.length) return tableData;
+      const summaryBucket: AggregateBucket = {
+        sum: 0,
+        count: 0,
+        min: Number.POSITIVE_INFINITY,
+        max: Number.NEGATIVE_INFINITY,
+      };
+
+      tableData.forEach((row) => {
+        const numeric = toNumericValue(getValue(row, aggregateAction.column));
+        if (numeric === null) return;
+        summaryBucket.sum += numeric;
+        summaryBucket.count += 1;
+        summaryBucket.min = Math.min(summaryBucket.min, numeric);
+        summaryBucket.max = Math.max(summaryBucket.max, numeric);
+      });
+
+      if (summaryBucket.count === 0) return tableData;
+
+      const aggregateValue = readAggregateValue(summaryBucket, aggregateAction.fn);
+      const summaryId = `__ai_aggregate_summary__${promptTreeVersion}`;
+      const summaryLabel = `${aggregateAction.fn.toUpperCase()} ${aggregateAction.column}`;
+      const labelColumn =
+        firstGroupedDisplayColumnKey || aggregateAction.column || "summary";
+
+      const summaryRow: Record<string, unknown> = {
+        id: summaryId,
+        [AI_GROUP_ROW_ID_KEY]: summaryId,
+        [AI_GROUP_PARENT_ID_KEY]: undefined,
+        [AI_GROUP_HEADER_KEY]: true,
+        [AI_GROUP_VALUE_KEY]: summaryLabel,
+        [AI_GROUP_COLUMN_KEY]: labelColumn,
+        [AI_GROUP_LEVEL_KEY]: 0,
+        [AI_GROUP_PATH_KEY]: summaryId,
+        [AI_AGGREGATE_COLUMN_KEY]: aggregateAction.column,
+        [AI_AGGREGATE_FN_KEY]: aggregateAction.fn,
+        [labelColumn]: summaryLabel,
+        [aggregateAction.column]: aggregateValue,
+      };
+
+      return [summaryRow as T, ...tableData];
+    }
+
     if (!tableData.length) return tableData;
+
     const groupedRows: Array<Record<string, unknown>> = [];
     const groupIdByPath = new Map<string, string>();
+    const aggregateBuckets = new Map<string, AggregateBucket>();
+    const targetAggregateGroupColumn =
+      aggregateAction?.groupBy &&
+      effectivePromptGroupColumns.includes(aggregateAction.groupBy)
+        ? aggregateAction.groupBy
+        : aggregateAction
+          ? effectivePromptGroupColumns[effectivePromptGroupColumns.length - 1]
+          : null;
 
     tableData.forEach((row, index) => {
       let parentId: string | undefined;
       const pathTokens: string[] = [];
       const pathValues: Record<string, string> = {};
 
-      promptGroupColumns.forEach((column, level) => {
+      effectivePromptGroupColumns.forEach((column, level) => {
         const rawValue = getValue(row, column);
         const groupValue =
           rawValue === null || rawValue === undefined ? "(empty)" : String(rawValue);
@@ -780,7 +942,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
         let groupId = groupIdByPath.get(pathKey);
         if (!groupId) {
-          groupId = `__ai_group__${pathKey}`;
+          groupId = `__ai_group__${promptTreeVersion}::${pathKey}`;
           groupIdByPath.set(pathKey, groupId);
 
           groupedRows.push({
@@ -792,9 +954,27 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
             [AI_GROUP_VALUE_KEY]: groupValue,
             [AI_GROUP_COLUMN_KEY]: column,
             [AI_GROUP_LEVEL_KEY]: level,
+            [AI_GROUP_PATH_KEY]: pathKey,
             [firstGroupedDisplayColumnKey]: groupValue,
             [column]: groupValue,
           });
+        }
+
+        if (aggregateAction && targetAggregateGroupColumn === column) {
+          const numeric = toNumericValue(getValue(row, aggregateAction.column));
+          if (numeric !== null) {
+            const existingBucket = aggregateBuckets.get(pathKey) ?? {
+              sum: 0,
+              count: 0,
+              min: Number.POSITIVE_INFINITY,
+              max: Number.NEGATIVE_INFINITY,
+            };
+            existingBucket.sum += numeric;
+            existingBucket.count += 1;
+            existingBucket.min = Math.min(existingBucket.min, numeric);
+            existingBucket.max = Math.max(existingBucket.max, numeric);
+            aggregateBuckets.set(pathKey, existingBucket);
+          }
         }
 
         parentId = groupId;
@@ -806,17 +986,45 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
         [AI_GROUP_ROW_ID_KEY]: resolveRowId(row, index),
         [AI_GROUP_PARENT_ID_KEY]: parentId,
         [AI_GROUP_HEADER_KEY]: false,
-        [AI_GROUP_COLUMN_KEY]: promptGroupColumns[promptGroupColumns.length - 1],
-        [AI_GROUP_LEVEL_KEY]: promptGroupColumns.length,
+        [AI_GROUP_COLUMN_KEY]:
+          effectivePromptGroupColumns[effectivePromptGroupColumns.length - 1],
+        [AI_GROUP_LEVEL_KEY]: effectivePromptGroupColumns.length,
       });
     });
 
+    if (aggregateAction && targetAggregateGroupColumn) {
+      groupedRows.forEach((row) => {
+        if (row[AI_GROUP_HEADER_KEY] !== true) return;
+        if (String(row[AI_GROUP_COLUMN_KEY] ?? "") !== targetAggregateGroupColumn) {
+          return;
+        }
+
+        const pathKey = String(row[AI_GROUP_PATH_KEY] ?? "");
+        if (!pathKey) return;
+        const bucket = aggregateBuckets.get(pathKey);
+        if (!bucket || bucket.count === 0) return;
+
+        row[aggregateAction.column] = readAggregateValue(bucket, aggregateAction.fn);
+        row[AI_AGGREGATE_COLUMN_KEY] = aggregateAction.column;
+        row[AI_AGGREGATE_FN_KEY] = aggregateAction.fn;
+      });
+    }
+
     return groupedRows as T[];
-  }, [aiHierarchyEnabled, firstGroupedDisplayColumnKey, promptGroupColumns, resolveRowId, tableData]);
+  }, [
+    aiHierarchyEnabled,
+    effectivePromptGroupColumns,
+    firstGroupedDisplayColumnKey,
+    promptAggregateAction,
+    promptTreeVersion,
+    resolveRowId,
+    tableData,
+  ]);
 
   const effectiveTreeConfig = useMemo<TreeConfig<T> | undefined>(() => {
     if (hasExplicitTreeConfig) return tree;
-    if (!aiHierarchyEnabled || promptGroupColumns.length === 0) return undefined;
+    if (!aiHierarchyEnabled || effectivePromptGroupColumns.length === 0)
+      return undefined;
 
     return {
       getId: (row) => {
@@ -833,14 +1041,14 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
           ? candidate
           : undefined;
       },
-      defaultExpanded: true,
+      defaultExpanded: false,
       expansionMode: "multiple",
       indentSize: tree?.indentSize ?? 16,
     };
   }, [
     aiHierarchyEnabled,
+    effectivePromptGroupColumns,
     hasExplicitTreeConfig,
-    promptGroupColumns,
     resolveRowId,
     tree,
   ]);
@@ -871,7 +1079,8 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       name: "aiGrouping",
       priority: FEATURE_PLUGIN_PRIORITY.aiGrouping,
       transformRows: (rows) => {
-        if (!aiHierarchyEnabled || promptGroupColumns.length === 0) return rows;
+        if (!aiHierarchyEnabled || effectivePromptGroupColumns.length === 0)
+          return rows;
         return rows.map((row) => {
           const original = row.original as Record<string, unknown>;
           const isGroupHeader = original[AI_GROUP_HEADER_KEY] === true;
@@ -886,35 +1095,62 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
               aiGroupColumn: String(original[AI_GROUP_COLUMN_KEY] ?? ""),
               aiGroupValue: String(original[AI_GROUP_VALUE_KEY] ?? ""),
               aiGroupLevel: Number.isFinite(level) ? level : 0,
+              aiAggregateColumn: String(original[AI_AGGREGATE_COLUMN_KEY] ?? ""),
+              aiAggregateFn: String(original[AI_AGGREGATE_FN_KEY] ?? ""),
             },
           };
         });
       },
       onCellRender: (ctx) => {
-        if (!aiHierarchyEnabled || promptGroupColumns.length === 0) return undefined;
+        if (!aiHierarchyEnabled || effectivePromptGroupColumns.length === 0)
+          return undefined;
         if (ctx.rowMeta.aiGroupHeader !== true) return undefined;
 
         const isGroupingLabelColumn = ctx.columnKey === firstGroupedDisplayColumnKey;
         const groupLabel =
           String(ctx.rowMeta.aiGroupValue ?? "") || String(ctx.value ?? "Group");
+        const aggregateColumn = String(ctx.rowMeta.aiAggregateColumn ?? "");
+        const aggregateFn = String(ctx.rowMeta.aiAggregateFn ?? "");
+        const isAggregateCell =
+          aggregateColumn.length > 0 && ctx.columnKey === aggregateColumn;
+        const aggregateRaw =
+          aggregateColumn.length > 0
+            ? getValue(ctx.row, aggregateColumn)
+            : ctx.rawValue;
+        const aggregateDisplay = formatAggregateValue(aggregateRaw);
+        const aggregateSuffix =
+          aggregateDisplay && aggregateColumn.length > 0
+            ? aggregateFn === "sum"
+              ? ` (Total: ${aggregateDisplay})`
+              : ` (${aggregateFn.toUpperCase()}: ${aggregateDisplay})`
+            : "";
 
         return {
           className:
             "font-semibold text-[var(--rg-text-primary)] bg-[var(--rg-bg-muted)]",
           blockEdit: true,
-          render: () => (isGroupingLabelColumn ? groupLabel : null),
+          render: () => {
+            if (isGroupingLabelColumn) return `${groupLabel}${aggregateSuffix}`;
+            if (isAggregateCell) return null;
+            return null;
+          },
         };
       },
       getPublicApi: () => ({
-        getGroupColumn: () => (aiHierarchyEnabled ? promptGroupColumns[0] ?? null : null),
-        getGroupColumns: () => (aiHierarchyEnabled ? [...promptGroupColumns] : []),
+        getGroupColumn: () =>
+          aiHierarchyEnabled ? effectivePromptGroupColumns[0] ?? null : null,
+        getGroupColumns: () =>
+          aiHierarchyEnabled ? [...effectivePromptGroupColumns] : [],
+        getAggregate: () => promptAggregateAction,
         isHierarchyEnabled: () => aiHierarchyEnabled,
       }),
     }),
     [
       aiHierarchyEnabled,
+      effectivePromptGroupColumns,
       firstGroupedDisplayColumnKey,
-      promptGroupColumns,
+      getValue,
+      promptAggregateAction,
     ],
   );
   const aiLimitPlugin = useMemo<FeaturePlugin<T>>(
@@ -1068,11 +1304,13 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       setSort: setPromptSortAction,
       setGroup: setPromptGroupAction,
       setLimit: setPromptLimitAction,
+      setAggregate: setPromptAggregateAction,
     }),
     [
       getValue,
       resetPromptActions,
       resolveRowId,
+      setPromptAggregateAction,
       setPromptFilterAction,
       setPromptGroupAction,
       setPromptLimitAction,

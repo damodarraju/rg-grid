@@ -83,20 +83,34 @@ export type {
   CreateAIProviderFromEnvOptions,
 } from "./plugins/aiProvider";
 export { AIPromptBar } from "./components/AIPromptBar";
+export {
+  parsePrompt,
+  validatePromptResult,
+  buildFeedbackFromActions,
+} from "./parser/promptParser";
+export { DEFAULT_PROMPT_RULES, createPromptRuleContext } from "./parser/rules";
+export type {
+  PromptRule,
+  PromptRuleAccumulator,
+  PromptRuleContext,
+} from "./parser/rules";
 export type {
   GridFilterOperator,
   AIFilterAction,
   AISortAction,
   AIGroupAction,
   AILimitAction,
+  AIAggregateAction,
   GridAction,
+  PromptResult,
   AIResponse,
   GridSchemaColumnType,
   GridSchemaColumn,
   GridSchema,
-  AIProviderRequest,
   AIProvider,
-} from "./types/ai";
+  PromptInterpreter,
+} from "./types/aiPromptTypes";
+export type { AIProviderRequest } from "./types/ai";
 
 // ─── Legacy aliases (backward compatible) ────────────────────────────────────
 export { default as AdvancedTable } from "./components/advancedTable";
