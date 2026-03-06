@@ -53,6 +53,7 @@ import type {
   DataChangeContext,
   CellRenderResult,
   GridApi,
+  GridContext,
 } from "../plugins/types";
 import { adaptLegacyPlugin, isLegacyGridPlugin } from "../plugins/legacyAdapter";
 import { useRulesPlugin } from "../plugins/rulesPlugin";
@@ -65,7 +66,7 @@ import type {
   AIGroupAction,
   AILimitAction,
   AISortAction,
-} from "../types/aiPromptTypes";
+} from "../types/nlq";
 
 export type Column<T> = {
   key: keyof T | string;
@@ -420,6 +421,9 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     useState<AILimitAction | null>(null);
   const [promptAggregateAction, setPromptAggregateActionState] =
     useState<AIAggregateAction | null>(null);
+  const [promptMode, setPromptModeState] = useState<"regular" | "prompt">(
+    "regular",
+  );
   const [promptTreeVersion, setPromptTreeVersion] = useState(0);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
   const [originalColumnWidths, setOriginalColumnWidths] = useState<
@@ -727,6 +731,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     setPromptGroupColumns([]);
     setPromptLimitActionState(null);
     setPromptAggregateActionState(null);
+    setPromptModeState("regular");
     setPromptTreeVersion((version) => version + 1);
     isUserAction.current = true;
     setCurrentPage(1);
@@ -734,12 +739,14 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
   const setPromptFilterAction = useCallback((action: AIFilterAction) => {
     setPromptFilters((prev) => [...prev, action]);
+    setPromptModeState("prompt");
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
 
   const setPromptSortAction = useCallback((action: AISortAction) => {
     setPromptSortConfig({ key: action.column, direction: action.direction });
+    setPromptModeState("prompt");
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
@@ -760,12 +767,14 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       });
       return merged;
     });
+    setPromptModeState("prompt");
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
 
   const setPromptLimitAction = useCallback((action: AILimitAction) => {
     setPromptLimitActionState(action);
+    setPromptModeState("prompt");
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
@@ -786,18 +795,64 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
         return [...prev, action.groupBy!.trim()];
       });
     }
+    setPromptModeState("prompt");
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
+
+  const promptModeSummaries = useMemo(() => {
+    const items: string[] = [];
+    const hasPromptActions =
+      promptGroupColumns.length > 0 ||
+      promptFilters.length > 0 ||
+      Boolean(promptAggregateAction) ||
+      Boolean(promptLimitAction?.count) ||
+      Boolean(promptSortConfig?.key);
+
+    if (promptGroupColumns.length > 0) {
+      items.push(`Grouped: ${promptGroupColumns.join(" → ")}`);
+    }
+    if (promptAggregateAction) {
+      const suffix = promptAggregateAction.groupBy
+        ? ` by ${promptAggregateAction.groupBy}`
+        : "";
+      items.push(
+        `Aggregate: ${promptAggregateAction.fn}(${promptAggregateAction.column})${suffix}`,
+      );
+    }
+    if (promptSortConfig?.key) {
+      items.push(`Sort: ${promptSortConfig.key} ${promptSortConfig.direction}`);
+    } else if (hasPromptActions && sortConfig.key.trim().length > 0) {
+      items.push(`Manual sort: ${sortConfig.key} ${sortConfig.direction}`);
+    }
+    if (promptFilters.length > 0) {
+      items.push(`Prompt filters: ${promptFilters.length}`);
+    }
+    if (promptLimitAction?.count) {
+      items.push(`Top ${promptLimitAction.count}`);
+    }
+    return items;
+  }, [
+    promptAggregateAction,
+    promptFilters.length,
+    promptGroupColumns,
+    promptLimitAction,
+    promptSortConfig,
+    sortConfig.direction,
+    sortConfig.key,
+  ]);
+  const isPromptModeActive = promptModeSummaries.length > 0;
+  const effectivePromptMode: "regular" | "prompt" =
+    isPromptModeActive || promptMode === "prompt" ? "prompt" : "regular";
 
   // Sorting
   const handleSort = (colKey: string) => {
     if (!sortable) return;
 
-    // Manual sorting takes precedence over AI-generated sort/group.
+    // Manual sort should override prompt sort, but keep prompt grouping/aggregation context.
     setPromptSortConfig(null);
-    setPromptGroupColumns([]);
-    setPromptAggregateActionState(null);
+    isUserAction.current = true;
+    setCurrentPage(1);
 
     if (effectiveSortConfig.key === colKey) {
       if (effectiveSortConfig.direction === "asc") {
@@ -1298,6 +1353,14 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     () => ({
       getRowId: resolveRowId,
       getValue,
+      getPromptMode: () => effectivePromptMode,
+      setPromptMode: (mode) => {
+        if (mode === "regular") {
+          resetPromptActions();
+          return;
+        }
+        setPromptModeState("prompt");
+      },
       updateCell,
       resetPromptActions,
       setFilter: setPromptFilterAction,
@@ -1308,6 +1371,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     }),
     [
       getValue,
+      effectivePromptMode,
       resetPromptActions,
       resolveRowId,
       setPromptAggregateAction,
@@ -1382,18 +1446,22 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     }
   }, [currentPage, loading, pagination, rowsPerPage, totalRowCount]);
 
-  const pluginAbove = useMemo(
-    () => orderedPlugins.map((plugin) => plugin.renderAbove?.()),
-    [orderedPlugins],
+  const pluginRenderContext = useMemo<GridContext<T>>(
+    () => ({
+      columns: orderedColumns,
+      options: props,
+      api: gridApi,
+    }),
+    [gridApi, orderedColumns, props],
   );
-  const pluginOverlays = useMemo(
-    () => legacyPlugins.map((plugin) => plugin.hooks?.renderOverlay?.()),
-    [legacyPlugins],
+
+  const pluginAbove = orderedPlugins.map((plugin) =>
+    plugin.renderAbove?.(pluginRenderContext),
   );
-  const pluginBelow = useMemo(
-    () => legacyPlugins.map((plugin) => plugin.hooks?.renderBelow?.()),
-    [legacyPlugins],
+  const pluginOverlays = legacyPlugins.map((plugin) =>
+    plugin.hooks?.renderOverlay?.(),
   );
+  const pluginBelow = legacyPlugins.map((plugin) => plugin.hooks?.renderBelow?.());
   const recentAuditLogs = useMemo(() => {
     if (!showRecentEdits) return [];
     const auditApi = pluginApiMap.audit as
@@ -2050,6 +2118,38 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
             >
               Clear all
             </button>
+          </div>
+        )}
+
+        {isPromptModeActive && (
+          <div className="mb-3 rounded-xl border border-primary-200 bg-primary-50 px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center rounded-full bg-primary-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-primary-600">
+                Prompt mode
+              </span>
+              <span className="text-xs text-grey-300">
+                {aiHierarchyEnabled
+                  ? "Hierarchy view is active. Expand groups to inspect rows."
+                  : "Prompt actions are active on top of regular grid controls."}
+              </span>
+              <button
+                type="button"
+                onClick={resetPromptActions}
+                className="ml-auto text-xs text-primary-500 hover:text-primary-600 font-medium underline underline-offset-2"
+              >
+                Reset prompt mode
+              </button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {promptModeSummaries.map((summary, index) => (
+                <span
+                  key={`${summary}-${index}`}
+                  className="inline-flex items-center rounded-full border border-primary-200 bg-white px-2 py-0.5 text-[11px] text-primary-600"
+                >
+                  {summary}
+                </span>
+              ))}
+            </div>
           </div>
         )}
 

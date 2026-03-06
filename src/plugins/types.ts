@@ -6,7 +6,7 @@ import type {
   AIGroupAction,
   AILimitAction,
   AISortAction,
-} from "../types/aiPromptTypes";
+} from "../types/nlq";
 
 export type CoreRow<T> = {
   id: string | number;
@@ -25,6 +25,8 @@ export type ViewRow<T> = {
 export type GridApi<T> = {
   getRowId: (row: T, index: number) => string | number;
   getValue: (row: T, columnKey: string) => unknown;
+  getPromptMode?: () => "regular" | "prompt";
+  setPromptMode?: (mode: "regular" | "prompt") => void;
   updateCell: (
     rowId: string | number,
     columnKey: string,
@@ -92,7 +94,7 @@ export type FeaturePlugin<T> = {
   setup?: (ctx: GridContext<T>) => void;
   transformRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => CoreRow<T>[];
   finalizeRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => ViewRow<T>[];
-  renderAbove?: () => React.ReactNode;
+  renderAbove?: (ctx?: GridContext<T>) => React.ReactNode;
   onCellRender?: (ctx: CellRenderContext<T>) => CellRenderResult | void;
   onDataChange?: (ctx: DataChangeContext<T>) => void;
   getPublicApi?: () => Record<string, unknown>;

@@ -8,7 +8,7 @@ import type {
   GridSchemaColumnType,
   PromptInterpreter,
   PromptResult,
-} from "../types/aiPromptTypes";
+} from "../types/nlq";
 import type { FeaturePlugin, GridApi, GridContext } from "./types";
 
 export type AIPromptPluginOptions<T> = {
@@ -122,16 +122,26 @@ export const aiPromptPlugin = <T extends Record<string, unknown>>({
 
     try {
       const schema = buildSchema(gridContext);
-      const localResult = validatePromptResult(parser(prompt, schema), schema);
-      const localMatched = localResult.actions.length > 0;
+      const localParsed = parser(prompt, schema);
+      const localResult = localParsed
+        ? validatePromptResult(localParsed, schema)
+        : null;
+      const localMatched = Boolean(localResult && localResult.actions.length > 0);
 
       const result = localMatched
-        ? localResult
+        ? localResult!
         : provider
           ? validatePromptResult(await provider.interpret(prompt, schema), schema)
-          : localResult;
+          : {
+              actions: [],
+              feedback: [
+                "No matching prompt rule found. Try examples like 'Top 5 customers by revenue'.",
+              ],
+            };
 
-      gridContext.api.resetPromptActions?.();
+      if (result.actions.length > 0) {
+        gridContext.api.resetPromptActions?.();
+      }
       result.actions.forEach((action) => {
         dispatchAction(gridContext!.api, action);
       });
@@ -153,12 +163,22 @@ export const aiPromptPlugin = <T extends Record<string, unknown>>({
     setup: (ctx) => {
       gridContext = ctx;
     },
-    renderAbove: () =>
-      React.createElement(AIPromptBar, {
+    renderAbove: (ctx) => {
+      if (ctx) {
+        gridContext = ctx;
+      }
+      const runtimeContext = ctx ?? gridContext;
+
+      return React.createElement(AIPromptBar, {
         onSubmitPrompt: runPrompt,
         placeholder,
         suggestions: suggestions ?? examples,
-      }),
+        promptMode: runtimeContext?.api.getPromptMode?.() ?? "regular",
+        onModeChange: (mode) => {
+          runtimeContext?.api.setPromptMode?.(mode);
+        },
+      });
+    },
     getPublicApi: (): AIPromptPluginApi => ({
       runPrompt,
       getLastResult: () => lastResult,
@@ -167,4 +187,3 @@ export const aiPromptPlugin = <T extends Record<string, unknown>>({
     }),
   };
 };
-

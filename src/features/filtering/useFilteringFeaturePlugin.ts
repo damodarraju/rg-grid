@@ -2,7 +2,7 @@ import { useMemo, useRef } from "react";
 import { FEATURE_PLUGIN_PRIORITY } from "../priorities";
 import { defaultGetValue, flattenObjectValues } from "../utils/objectAccess";
 import type { CoreRow, FeaturePlugin } from "../../plugins/types";
-import type { AIFilterAction } from "../../types/aiPromptTypes";
+import type { AIFilterAction } from "../../types/nlq";
 import { getTreeParentIdFromMeta, isTreeCoreRow } from "../tree/types";
 
 export type ColumnFilters = Record<string, string[]>;

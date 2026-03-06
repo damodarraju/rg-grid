@@ -8,13 +8,9 @@ import type {
   GridFilterOperator,
   GridSchema,
   PromptResult,
-} from "../types/aiPromptTypes";
-import {
-  DEFAULT_PROMPT_RULES,
-  createPromptRuleContext,
-  type PromptRule,
-  type PromptRuleAccumulator,
-} from "./rules";
+  Rule,
+} from "../types/nlq";
+import { DEFAULT_PROMPT_RULES } from "./rules";
 
 const FILTER_OPERATORS = new Set<GridFilterOperator>([
   "equals",
@@ -24,7 +20,6 @@ const FILTER_OPERATORS = new Set<GridFilterOperator>([
   "<=",
   "contains",
 ]);
-
 const SORT_DIRECTIONS = new Set<AISortAction["direction"]>(["asc", "desc"]);
 const AGGREGATE_FNS = new Set<AIAggregateAction["fn"]>([
   "sum",
@@ -35,6 +30,27 @@ const AGGREGATE_FNS = new Set<AIAggregateAction["fn"]>([
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+const normalizePrompt = (prompt: string): string =>
+  prompt.replace(/\s+/g, " ").trim();
+
+const splitPromptSegments = (prompt: string): string[] => {
+  const parts = prompt
+    .split(/\b(?:with|and)\b/gi)
+    .map((entry) => normalizePrompt(entry))
+    .filter(Boolean);
+
+  const all = [normalizePrompt(prompt), ...parts];
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  all.forEach((entry) => {
+    const key = entry.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    unique.push(entry);
+  });
+  return unique;
+};
 
 const normalizeColumnMap = (schema: GridSchema): Map<string, string> => {
   const map = new Map<string, string>();
@@ -88,6 +104,9 @@ const getRawActions = (result: unknown): unknown[] => {
   if (Array.isArray(result)) return result;
   if (!isRecord(result)) return [];
   if (Array.isArray(result.actions)) return result.actions;
+  if (Array.isArray(result.operations)) return result.operations;
+  if (Array.isArray(result.steps)) return result.steps;
+  if (isRecord(result.action)) return [result.action];
   return [];
 };
 
@@ -113,7 +132,6 @@ const buildActionFeedback = (action: GridAction): string => {
   if (action.type === "limit") {
     return `Showing top ${action.count} rows`;
   }
-
   const groupedSuffix = action.groupBy ? ` by ${action.groupBy}` : "";
   return `Aggregated ${action.column} with ${action.fn}${groupedSuffix}`;
 };
@@ -157,7 +175,6 @@ const normalizePromptActions = (
       const column = resolveColumn(entry.column, columnsByLower);
       const operator = asString(entry.operator) as GridFilterOperator | null;
       if (!column || !operator || !FILTER_OPERATORS.has(operator)) return;
-
       if (!Object.prototype.hasOwnProperty.call(entry, "value")) return;
       appendFilter({
         type: "filter",
@@ -172,11 +189,7 @@ const normalizePromptActions = (
       const column = resolveColumn(entry.column, columnsByLower);
       const direction = asString(entry.direction) as AISortAction["direction"] | null;
       if (!column || !direction || !SORT_DIRECTIONS.has(direction)) return;
-      sortAction = {
-        type: "sort",
-        column,
-        direction,
-      };
+      sortAction = { type: "sort", column, direction };
       return;
     }
 
@@ -188,21 +201,18 @@ const normalizePromptActions = (
           : [];
       if (rawColumns.length === 0) return;
 
-      const resolvedColumns = rawColumns
+      const resolved = rawColumns
         .map((column) => resolveColumn(column, columnsByLower))
         .filter((column): column is string => Boolean(column));
-      if (resolvedColumns.length === 0) return;
-      mergeGroupColumns(resolvedColumns);
+      if (resolved.length === 0) return;
+      mergeGroupColumns(resolved);
       return;
     }
 
     if (type === "limit") {
       const count = toPositiveInt(entry.count);
       if (!count) return;
-      limitAction = {
-        type: "limit",
-        count,
-      };
+      limitAction = { type: "limit", count };
       return;
     }
 
@@ -220,29 +230,19 @@ const normalizePromptActions = (
     }
   });
 
-  if (sortAction) {
-    normalizedActions.push(sortAction);
-  }
+  if (sortAction) normalizedActions.push(sortAction);
   if (groupColumns.length > 0) {
-    normalizedActions.push({
-      type: "group",
-      columns: groupColumns,
-    });
+    normalizedActions.push({ type: "group", columns: groupColumns });
   }
   const normalizedAggregate = aggregateAction as AIAggregateAction | null;
   if (normalizedAggregate) {
-    const aggregateWithGroup: AIAggregateAction =
+    const aggregateWithGroup =
       !normalizedAggregate.groupBy && groupColumns.length > 0
-        ? {
-            ...normalizedAggregate,
-            groupBy: groupColumns[0],
-          }
+        ? { ...normalizedAggregate, groupBy: groupColumns[0] }
         : normalizedAggregate;
     normalizedActions.push(aggregateWithGroup);
   }
-  if (limitAction) {
-    normalizedActions.push(limitAction);
-  }
+  if (limitAction) normalizedActions.push(limitAction);
 
   return normalizedActions;
 };
@@ -262,146 +262,37 @@ export const validatePromptResult = (
   };
 };
 
-const createAccumulator = (): {
-  state: {
-    filters: AIFilterAction[];
-    sort: AISortAction | null;
-    groupColumns: string[];
-    limit: AILimitAction | null;
-    aggregate: AIAggregateAction | null;
-    feedback: string[];
-  };
-  api: PromptRuleAccumulator;
-} => {
-  const state = {
-    filters: [] as AIFilterAction[],
-    sort: null as AISortAction | null,
-    groupColumns: [] as string[],
-    limit: null as AILimitAction | null,
-    aggregate: null as AIAggregateAction | null,
-    feedback: [] as string[],
-  };
-  const filterDedup = new Set<string>();
-  const feedbackDedup = new Set<string>();
-
-  const api: PromptRuleAccumulator = {
-    addFilter: (action) => {
-      const column = action.column.trim();
-      if (!column) return;
-      const dedupeKey = `${column}::${action.operator}::${String(action.value)}`;
-      if (filterDedup.has(dedupeKey)) return;
-      filterDedup.add(dedupeKey);
-      state.filters.push({
-        type: "filter",
-        column,
-        operator: action.operator,
-        value: action.value,
-      });
-    },
-    setSort: (action) => {
-      const column = action.column.trim();
-      if (!column) return;
-      state.sort = {
-        type: "sort",
-        column,
-        direction: action.direction,
-      };
-    },
-    setGroup: (action) => {
-      action.columns.forEach((column) => {
-        const normalized = column.trim();
-        if (!normalized || state.groupColumns.includes(normalized)) return;
-        state.groupColumns.push(normalized);
-      });
-    },
-    setLimit: (action) => {
-      const count = toPositiveInt(action.count);
-      if (!count) return;
-      state.limit = {
-        type: "limit",
-        count,
-      };
-    },
-    setAggregate: (action) => {
-      const column = action.column.trim();
-      if (!column) return;
-      state.aggregate = {
-        type: "aggregate",
-        column,
-        fn: action.fn,
-        groupBy: action.groupBy?.trim() || undefined,
-      };
-    },
-    addFeedback: (message) => {
-      const normalized = message.trim();
-      if (!normalized || feedbackDedup.has(normalized)) return;
-      feedbackDedup.add(normalized);
-      state.feedback.push(normalized);
-    },
-    hasActionType: (type) => {
-      if (type === "filter") return state.filters.length > 0;
-      if (type === "sort") return Boolean(state.sort);
-      if (type === "group") return state.groupColumns.length > 0;
-      if (type === "limit") return Boolean(state.limit);
-      return Boolean(state.aggregate);
-    },
-    getGroupColumns: () => [...state.groupColumns],
-  };
-
-  return { state, api };
+const parseSegment = (
+  segment: string,
+  schema: GridSchema,
+  rules: Rule[],
+): GridAction[] => {
+  for (const rule of rules) {
+    const match = segment.match(rule.pattern);
+    if (!match) continue;
+    const actions = rule.parse(match, schema);
+    if (actions.length > 0) return actions;
+  }
+  return [];
 };
 
 export const parsePrompt = (
   prompt: string,
   schema: GridSchema,
-  rules: PromptRule[] = DEFAULT_PROMPT_RULES,
-): PromptResult => {
-  if (!prompt || prompt.trim().length === 0) {
-    return {
-      actions: [],
-      feedback: ["Enter a prompt to apply grid actions."],
-    };
-  }
+  rules: Rule[] = DEFAULT_PROMPT_RULES,
+): PromptResult | null => {
+  const normalized = normalizePrompt(prompt);
+  if (!normalized) return null;
 
-  const context = createPromptRuleContext(prompt, schema);
-  const { state, api } = createAccumulator();
+  const segments = splitPromptSegments(normalized);
+  const rawActions: GridAction[] = [];
 
-  rules.forEach((rule) => {
-    rule(context, api);
+  segments.forEach((segment) => {
+    const actions = parseSegment(segment, schema, rules);
+    rawActions.push(...actions);
   });
 
-  const draftActions: GridAction[] = [...state.filters];
-  if (state.sort) draftActions.push(state.sort);
-  if (state.groupColumns.length > 0) {
-    draftActions.push({
-      type: "group",
-      columns: [...state.groupColumns],
-    });
-  }
-  if (state.aggregate) {
-    const resolvedAggregate: AIAggregateAction = state.aggregate.groupBy
-      ? state.aggregate
-      : state.groupColumns.length > 0
-        ? { ...state.aggregate, groupBy: state.groupColumns[0] }
-        : state.aggregate;
-    draftActions.push(resolvedAggregate);
-  }
-  if (state.limit) draftActions.push(state.limit);
-
-  const validated = validatePromptResult(
-    {
-      actions: draftActions,
-      feedback: state.feedback,
-    },
-    schema,
-  );
-
-  if (validated.actions.length > 0) return validated;
-
-  return {
-    actions: [],
-    feedback: [
-      "No matching rule found. Try prompts like 'Top 5 customers by revenue' or 'Revenue > 10000'.",
-    ],
-  };
+  const result = validatePromptResult({ actions: rawActions }, schema);
+  if (result.actions.length === 0) return null;
+  return result;
 };

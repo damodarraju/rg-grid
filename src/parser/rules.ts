@@ -1,36 +1,31 @@
 import type {
-  AIAggregateAction,
-  AIFilterAction,
-  AIGroupAction,
-  AILimitAction,
-  AISortAction,
   GridAction,
   GridSchema,
   GridSchemaColumnType,
-} from "../types/aiPromptTypes";
+  Rule,
+} from "../types/nlq";
 
-type ColumnMatcher = {
+const LOCATION_COLUMN_HINT = /(country|region|state|city|location|market|nation)/i;
+
+type ColumnDescriptor = {
   key: string;
   type: GridSchemaColumnType;
   aliases: string[];
 };
 
-const LOCATION_COLUMN_HINT = /(country|region|state|city|location|market|nation)/i;
+type ResolveColumnOptions = {
+  types?: GridSchemaColumnType[];
+};
 
-const escapeRegExp = (value: string): string =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const splitCamelCase = (value: string): string =>
-  value.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+const normalizeToken = (value: string): string =>
+  value.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 const normalizePhrase = (value: string): string =>
-  splitCamelCase(value)
+  value
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
-
-const normalizeWord = (value: string): string =>
-  value.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 const singularize = (value: string): string => {
   if (value.length <= 3) return value;
@@ -40,105 +35,174 @@ const singularize = (value: string): string => {
   return value;
 };
 
-const createAliases = (columnKey: string): string[] => {
-  const normalized = normalizePhrase(columnKey);
-  if (!normalized) return [];
-
-  const tokens = normalized.split(" ").filter(Boolean);
-  const aliasSet = new Set<string>();
-
-  aliasSet.add(normalized);
-  aliasSet.add(tokens.join(""));
-
-  if (tokens.length > 0) {
-    const singularTokens = tokens.map((token) => singularize(token));
-    aliasSet.add(singularTokens.join(" "));
-    aliasSet.add(singularTokens.join(""));
-  }
-
-  if (tokens.length === 1) {
-    const token = tokens[0];
-    aliasSet.add(singularize(token));
-    aliasSet.add(`${singularize(token)}s`);
-  }
-
-  return [...aliasSet]
-    .map((alias) => normalizePhrase(alias))
-    .filter((alias) => alias.length > 0)
-    .sort((left, right) => right.length - left.length);
+const uniq = (values: string[]): string[] => {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  values.forEach((value) => {
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    result.push(value);
+  });
+  return result;
 };
 
-const getComparableValue = (raw: unknown): string => {
-  if (raw === null || raw === undefined) return "";
-  return String(raw);
+const buildAliases = (columnKey: string): string[] => {
+  const phrase = normalizePhrase(columnKey);
+  if (!phrase) return [];
+  const compact = normalizeToken(columnKey);
+  const tokens = phrase.split(" ").filter(Boolean);
+
+  const aliases = [
+    phrase,
+    compact,
+    ...tokens,
+    ...tokens.map((token) => singularize(token)),
+    ...tokens.map((token) => `${singularize(token)}s`),
+    singularize(phrase.replace(/\s+/g, "")),
+  ];
+
+  return uniq(
+    aliases
+      .map((alias) =>
+        alias.includes(" ") ? normalizePhrase(alias) : normalizeToken(alias),
+      )
+      .filter(Boolean),
+  );
 };
 
-const mapAggregateFn = (token: string): AIAggregateAction["fn"] | null => {
-  const normalized = normalizeWord(token);
-  if (normalized === "total" || normalized === "sum") return "sum";
-  if (
-    normalized === "average" ||
-    normalized === "avg" ||
-    normalized === "mean"
-  ) {
-    return "avg";
-  }
-  if (normalized === "min" || normalized === "minimum") return "min";
-  if (normalized === "max" || normalized === "maximum") return "max";
-  return null;
+const buildColumns = (schema: GridSchema): ColumnDescriptor[] => {
+  return schema.columns.map((column) => ({
+    key: column.key,
+    type: column.type,
+    aliases: buildAliases(column.key),
+  }));
 };
 
-const mapWordComparator = (token: string): AIFilterAction["operator"] | null => {
-  const normalized = normalizePhrase(token);
-  if (
-    normalized === "greater than or equal to" ||
-    normalized === "at least" ||
-    normalized === "minimum of"
-  ) {
-    return ">=";
-  }
-  if (
-    normalized === "less than or equal to" ||
-    normalized === "at most" ||
-    normalized === "maximum of"
-  ) {
-    return "<=";
-  }
-  if (
-    normalized === "greater than" ||
-    normalized === "more than" ||
-    normalized === "over" ||
-    normalized === "above"
-  ) {
-    return ">";
-  }
-  if (
-    normalized === "less than" ||
-    normalized === "fewer than" ||
-    normalized === "under" ||
-    normalized === "below"
-  ) {
-    return "<";
-  }
-  return null;
+const filterColumnsByType = (
+  columns: ColumnDescriptor[],
+  options?: ResolveColumnOptions,
+): ColumnDescriptor[] => {
+  if (!options?.types || options.types.length === 0) return columns;
+  return columns.filter((column) => options.types?.includes(column.type));
 };
 
-const mapSymbolComparator = (token: string): AIFilterAction["operator"] => {
-  if (token === ">=") return ">=";
-  if (token === "<=") return "<=";
-  if (token === ">") return ">";
-  if (token === "<") return "<";
-  return "equals";
+const resolveColumnFromText = (
+  value: string,
+  schema: GridSchema,
+  options?: ResolveColumnOptions,
+): string | null => {
+  const columns = filterColumnsByType(buildColumns(schema), options);
+  if (columns.length === 0) return null;
+
+  const phrase = normalizePhrase(value);
+  const token = normalizeToken(value);
+  if (!phrase && !token) return null;
+
+  const direct = columns.find(
+    (column) => normalizeToken(column.key) === token || column.key === value.trim(),
+  );
+  if (direct) return direct.key;
+
+  if (token) {
+    const byToken = columns.find((column) => column.aliases.includes(token));
+    if (byToken) return byToken.key;
+  }
+
+  let winner: { key: string; aliasLength: number; index: number } | null = null;
+  for (const column of columns) {
+    for (const alias of column.aliases) {
+      const candidate = alias;
+      if (!candidate) continue;
+      const haystack = alias.includes(" ") ? phrase : token;
+      if (!haystack) continue;
+      const index = haystack.indexOf(candidate);
+      if (index === -1) continue;
+      if (
+        !winner ||
+        index < winner.index ||
+        (index === winner.index && candidate.length > winner.aliasLength)
+      ) {
+        winner = {
+          key: column.key,
+          aliasLength: candidate.length,
+          index,
+        };
+      }
+    }
+  }
+
+  if (!winner) return null;
+  return winner.key;
 };
 
-const toCount = (raw: string | undefined, fallback: number): number => {
-  const parsed = raw ? Number(raw) : fallback;
+const resolveColumnsFromList = (
+  value: string,
+  schema: GridSchema,
+  options?: ResolveColumnOptions,
+): string[] => {
+  const normalized = value
+    .replace(/\bthen\b/gi, ",")
+    .replace(/\band\b/gi, ",");
+  const parts = normalized
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  const columns = uniq(
+    parts
+      .map((part) => resolveColumnFromText(part, schema, options))
+      .filter((column): column is string => Boolean(column)),
+  );
+
+  if (columns.length > 0) return columns;
+
+  const available = filterColumnsByType(buildColumns(schema), options);
+  const phrase = normalizePhrase(value);
+  if (!phrase) return [];
+
+  const matches: Array<{ key: string; index: number; length: number }> = [];
+  available.forEach((column) => {
+    const phraseAlias = normalizePhrase(column.key);
+    const index = phrase.indexOf(phraseAlias);
+    if (index >= 0) {
+      matches.push({
+        key: column.key,
+        index,
+        length: phraseAlias.length,
+      });
+    }
+  });
+
+  matches.sort((left, right) => {
+    if (left.index !== right.index) return left.index - right.index;
+    return right.length - left.length;
+  });
+
+  return uniq(matches.map((match) => match.key));
+};
+
+const resolveFirstColumnByType = (
+  schema: GridSchema,
+  types: GridSchemaColumnType[],
+): string | null => {
+  const column = schema.columns.find((entry) => types.includes(entry.type));
+  return column?.key ?? null;
+};
+
+const resolveLocationColumn = (schema: GridSchema): string | null => {
+  const stringColumns = schema.columns.filter((column) => column.type === "string");
+  const hinted = stringColumns.find((column) => LOCATION_COLUMN_HINT.test(column.key));
+  return hinted?.key ?? stringColumns[0]?.key ?? null;
+};
+
+const toInt = (value: string | undefined, fallback: number): number => {
+  const parsed = value ? Number(value) : fallback;
   if (!Number.isFinite(parsed) || parsed < 1) return fallback;
   return Math.floor(parsed);
 };
 
-const cleanFilterValue = (raw: string): string => {
-  return raw
+const cleanValue = (value: string): string => {
+  return value
     .trim()
     .replace(/^["']+/, "")
     .replace(/["']+$/, "")
@@ -146,515 +210,257 @@ const cleanFilterValue = (raw: string): string => {
     .trim();
 };
 
-const buildColumnMatchers = (schema: GridSchema): ColumnMatcher[] => {
-  return schema.columns.map((column) => ({
-    key: column.key,
-    type: column.type,
-    aliases: createAliases(column.key),
-  }));
+const TOP_N_RULE: Rule = {
+  pattern: /top(?:\s+(\d+))?\s+.*by\s+([a-zA-Z0-9_. ]+)/i,
+  parse: (match, schema) => {
+    const column =
+      resolveColumnFromText(match[2] ?? "", schema, { types: ["number", "date"] }) ??
+      resolveFirstColumnByType(schema, ["number", "date"]);
+    if (!column) return [];
+
+    return [
+      { type: "sort", column, direction: "desc" },
+      { type: "limit", count: toInt(match[1], 10) },
+    ];
+  },
 };
 
-const earliestAliasIndex = (
-  text: string,
-  aliases: string[],
-): { index: number; aliasLength: number } | null => {
-  let bestIndex = Number.POSITIVE_INFINITY;
-  let bestAliasLength = -1;
+const SORT_BY_RULE: Rule = {
+  pattern: /sort\s+by\s+([a-zA-Z0-9_.\s-]+)/i,
+  parse: (match, schema) => {
+    const clause = (match[1] ?? "").trim();
+    if (!clause) return [];
 
-  aliases.forEach((alias) => {
-    const normalizedAlias = normalizePhrase(alias);
-    if (!normalizedAlias) return;
-    const pattern = new RegExp(`\\b${escapeRegExp(normalizedAlias)}\\b`, "i");
-    const match = pattern.exec(text);
-    if (!match || match.index < 0) return;
+    const direction: "asc" | "desc" = /\b(highest|desc|descending)\b/i.test(
+      clause,
+    )
+      ? "desc"
+      : /\b(lowest|asc|ascending)\b/i.test(clause)
+        ? "asc"
+        : "asc";
 
-    if (
-      match.index < bestIndex ||
-      (match.index === bestIndex && normalizedAlias.length > bestAliasLength)
-    ) {
-      bestIndex = match.index;
-      bestAliasLength = normalizedAlias.length;
-    }
-  });
+    const cleaned = clause.replace(
+      /\b(highest|lowest|desc|descending|asc|ascending)\b/gi,
+      " ",
+    );
+    const column =
+      resolveColumnFromText(cleaned, schema) ??
+      resolveColumnFromText(clause, schema);
+    if (!column) return [];
 
-  if (!Number.isFinite(bestIndex)) return null;
-  return { index: bestIndex, aliasLength: bestAliasLength };
+    return [{ type: "sort", column, direction }];
+  },
 };
 
-type ColumnFilterOptions = {
-  types?: GridSchemaColumnType[];
+const HIGHEST_RULE: Rule = {
+  pattern: /highest\s+([a-zA-Z0-9_. ]+)/i,
+  parse: (match, schema) => {
+    const column =
+      resolveColumnFromText(match[1] ?? "", schema, { types: ["number", "date"] }) ??
+      resolveFirstColumnByType(schema, ["number", "date"]);
+    if (!column) return [];
+    return [{ type: "sort", column, direction: "desc" }];
+  },
 };
 
+const LOWEST_RULE: Rule = {
+  pattern: /lowest\s+([a-zA-Z0-9_. ]+)/i,
+  parse: (match, schema) => {
+    const column =
+      resolveColumnFromText(match[1] ?? "", schema, { types: ["number", "date"] }) ??
+      resolveFirstColumnByType(schema, ["number", "date"]);
+    if (!column) return [];
+    return [{ type: "sort", column, direction: "asc" }];
+  },
+};
+
+const FILTER_FROM_RULE: Rule = {
+  pattern:
+    /([a-zA-Z0-9_.]+)\s+from\s+([a-zA-Z0-9 ._-]+?)(?=$|\bwith\b|\band\b)/i,
+  parse: (match, schema) => {
+    const explicitColumn = resolveColumnFromText(match[1] ?? "", schema, {
+      types: ["string"],
+    });
+    const locationColumn = resolveLocationColumn(schema);
+    const column =
+      explicitColumn && LOCATION_COLUMN_HINT.test(explicitColumn)
+        ? explicitColumn
+        : locationColumn ?? explicitColumn;
+    const value = cleanValue(match[2] ?? "");
+    if (!column || !value) return [];
+
+    return [{ type: "filter", column, operator: "equals", value }];
+  },
+};
+
+const NUMERIC_GTE_RULE: Rule = {
+  pattern: /([a-zA-Z0-9_.]+)\s*>=\s*(-?\d+(?:\.\d+)?)/i,
+  parse: (match, schema) => {
+    const column = resolveColumnFromText(match[1] ?? "", schema, {
+      types: ["number", "date"],
+    });
+    const value = Number(match[2]);
+    if (!column || !Number.isFinite(value)) return [];
+    return [{ type: "filter", column, operator: ">=", value }];
+  },
+};
+
+const NUMERIC_LTE_RULE: Rule = {
+  pattern: /([a-zA-Z0-9_.]+)\s*<=\s*(-?\d+(?:\.\d+)?)/i,
+  parse: (match, schema) => {
+    const column = resolveColumnFromText(match[1] ?? "", schema, {
+      types: ["number", "date"],
+    });
+    const value = Number(match[2]);
+    if (!column || !Number.isFinite(value)) return [];
+    return [{ type: "filter", column, operator: "<=", value }];
+  },
+};
+
+const NUMERIC_GT_RULE: Rule = {
+  pattern: /([a-zA-Z0-9_.]+)\s*>\s*(-?\d+(?:\.\d+)?)/i,
+  parse: (match, schema) => {
+    const column = resolveColumnFromText(match[1] ?? "", schema, {
+      types: ["number", "date"],
+    });
+    const value = Number(match[2]);
+    if (!column || !Number.isFinite(value)) return [];
+    return [{ type: "filter", column, operator: ">", value }];
+  },
+};
+
+const NUMERIC_LT_RULE: Rule = {
+  pattern: /([a-zA-Z0-9_.]+)\s*<\s*(-?\d+(?:\.\d+)?)/i,
+  parse: (match, schema) => {
+    const column = resolveColumnFromText(match[1] ?? "", schema, {
+      types: ["number", "date"],
+    });
+    const value = Number(match[2]);
+    if (!column || !Number.isFinite(value)) return [];
+    return [{ type: "filter", column, operator: "<", value }];
+  },
+};
+
+const GROUP_MEASURE_RULE: Rule = {
+  pattern:
+    /group\s+([a-zA-Z0-9_. ]+)\s+by\s+([a-zA-Z0-9_. ,]+(?:\s+then\s+[a-zA-Z0-9_. ,]+)*)/i,
+  parse: (match, schema) => {
+    const measure = resolveColumnFromText(match[1] ?? "", schema, {
+      types: ["number"],
+    });
+    const groupColumns = resolveColumnsFromList(match[2] ?? "", schema);
+    if (!measure || groupColumns.length === 0) return [];
+
+    return [
+      { type: "group", columns: groupColumns },
+      {
+        type: "aggregate",
+        column: measure,
+        fn: "sum",
+        groupBy: groupColumns[0],
+      },
+    ];
+  },
+};
+
+const GROUP_BY_THEN_RULE: Rule = {
+  pattern: /group\s+by\s+([a-zA-Z0-9_. ]+)\s+then\s+([a-zA-Z0-9_. ]+)/i,
+  parse: (match, schema) => {
+    const columns = resolveColumnsFromList(
+      `${match[1] ?? ""},${match[2] ?? ""}`,
+      schema,
+    );
+    if (columns.length === 0) return [];
+    return [{ type: "group", columns }];
+  },
+};
+
+const GROUP_BY_RULE: Rule = {
+  pattern: /group\s+by\s+([a-zA-Z0-9_. ,]+(?:\s+then\s+[a-zA-Z0-9_. ,]+)*)/i,
+  parse: (match, schema) => {
+    const columns = resolveColumnsFromList(match[1] ?? "", schema);
+    if (columns.length === 0) return [];
+    return [{ type: "group", columns }];
+  },
+};
+
+const TOTAL_BY_RULE: Rule = {
+  pattern: /total\s+([a-zA-Z0-9_. ]+)\s+by\s+([a-zA-Z0-9_. ,]+(?:\s+then\s+[a-zA-Z0-9_. ,]+)*)/i,
+  parse: (match, schema) => {
+    const column = resolveColumnFromText(match[1] ?? "", schema, {
+      types: ["number"],
+    });
+    const groupColumns = resolveColumnsFromList(match[2] ?? "", schema);
+    if (!column || groupColumns.length === 0) return [];
+
+    return [
+      { type: "group", columns: groupColumns },
+      { type: "aggregate", column, fn: "sum", groupBy: groupColumns[0] },
+    ];
+  },
+};
+
+const AVERAGE_BY_RULE: Rule = {
+  pattern:
+    /average\s+([a-zA-Z0-9_. ]+)\s+by\s+([a-zA-Z0-9_. ,]+(?:\s+then\s+[a-zA-Z0-9_. ,]+)*)/i,
+  parse: (match, schema) => {
+    const column = resolveColumnFromText(match[1] ?? "", schema, {
+      types: ["number"],
+    });
+    const groupColumns = resolveColumnsFromList(match[2] ?? "", schema);
+    if (!column || groupColumns.length === 0) return [];
+
+    return [
+      { type: "group", columns: groupColumns },
+      { type: "aggregate", column, fn: "avg", groupBy: groupColumns[0] },
+    ];
+  },
+};
+
+export const DEFAULT_PROMPT_RULES: Rule[] = [
+  TOP_N_RULE,
+  GROUP_MEASURE_RULE,
+  TOTAL_BY_RULE,
+  AVERAGE_BY_RULE,
+  GROUP_BY_THEN_RULE,
+  GROUP_BY_RULE,
+  SORT_BY_RULE,
+  HIGHEST_RULE,
+  LOWEST_RULE,
+  FILTER_FROM_RULE,
+  NUMERIC_GTE_RULE,
+  NUMERIC_LTE_RULE,
+  NUMERIC_GT_RULE,
+  NUMERIC_LT_RULE,
+];
+
+export type PromptRule = Rule;
 export type PromptRuleContext = {
   prompt: string;
-  normalizedPrompt: string;
   schema: GridSchema;
-  columns: ColumnMatcher[];
-  findColumn: (text: string, options?: ColumnFilterOptions) => string | null;
-  findColumnsInOrder: (
+  resolveColumn: (
     text: string,
-    options?: ColumnFilterOptions,
+    options?: ResolveColumnOptions,
+  ) => string | null;
+  resolveColumns: (
+    text: string,
+    options?: ResolveColumnOptions,
   ) => string[];
-  getFirstColumnByType: (types: GridSchemaColumnType[]) => string | null;
-  getPreferredFromColumn: () => string | null;
 };
-
 export type PromptRuleAccumulator = {
-  addFilter: (action: AIFilterAction) => void;
-  setSort: (action: AISortAction) => void;
-  setGroup: (action: AIGroupAction) => void;
-  setLimit: (action: AILimitAction) => void;
-  setAggregate: (action: AIAggregateAction) => void;
-  addFeedback: (message: string) => void;
-  hasActionType: (type: GridAction["type"]) => boolean;
-  getGroupColumns: () => string[];
-};
-
-export type PromptRule = (
-  ctx: PromptRuleContext,
-  acc: PromptRuleAccumulator,
-) => void;
-
-const supportsType = (
-  matcher: ColumnMatcher,
-  options?: ColumnFilterOptions,
-): boolean => {
-  if (!options?.types || options.types.length === 0) return true;
-  return options.types.includes(matcher.type);
-};
-
-const resolveFilterColumns = (
-  columns: ColumnMatcher[],
-  options?: ColumnFilterOptions,
-): ColumnMatcher[] => {
-  return columns.filter((column) => supportsType(column, options));
+  actions: GridAction[];
+  feedback: string[];
 };
 
 export const createPromptRuleContext = (
   prompt: string,
   schema: GridSchema,
 ): PromptRuleContext => {
-  const normalizedPrompt = normalizePhrase(prompt);
-  const columns = buildColumnMatchers(schema);
-
-  const findColumn = (
-    text: string,
-    options?: ColumnFilterOptions,
-  ): string | null => {
-    const normalizedText = normalizePhrase(text);
-    if (!normalizedText) return null;
-
-    let winner: { key: string; index: number; aliasLength: number } | null = null;
-    const filteredColumns = resolveFilterColumns(columns, options);
-    for (const column of filteredColumns) {
-      const match = earliestAliasIndex(normalizedText, column.aliases);
-      if (!match) continue;
-
-      if (
-        !winner ||
-        match.index < winner.index ||
-        (match.index === winner.index && match.aliasLength > winner.aliasLength)
-      ) {
-        winner = {
-          key: column.key,
-          index: match.index,
-          aliasLength: match.aliasLength,
-        };
-      }
-    }
-
-    if (!winner) return null;
-    return winner.key;
-  };
-
-  const findColumnsInOrder = (
-    text: string,
-    options?: ColumnFilterOptions,
-  ): string[] => {
-    const normalizedText = normalizePhrase(text);
-    if (!normalizedText) return [];
-
-    const matches: Array<{ key: string; index: number; aliasLength: number }> = [];
-
-    const filteredColumns = resolveFilterColumns(columns, options);
-    filteredColumns.forEach((column) => {
-      const match = earliestAliasIndex(normalizedText, column.aliases);
-      if (!match) return;
-      matches.push({
-        key: column.key,
-        index: match.index,
-        aliasLength: match.aliasLength,
-      });
-    });
-
-    matches.sort((left, right) => {
-      if (left.index !== right.index) return left.index - right.index;
-      return right.aliasLength - left.aliasLength;
-    });
-
-    const seen = new Set<string>();
-    const orderedColumns: string[] = [];
-    matches.forEach((match) => {
-      if (seen.has(match.key)) return;
-      seen.add(match.key);
-      orderedColumns.push(match.key);
-    });
-    return orderedColumns;
-  };
-
-  const getFirstColumnByType = (types: GridSchemaColumnType[]): string | null => {
-    const candidate = columns.find((column) => types.includes(column.type));
-    return candidate?.key ?? null;
-  };
-
-  const getPreferredFromColumn = (): string | null => {
-    const stringColumns = columns.filter((column) => column.type === "string");
-    const hinted = stringColumns.find((column) => LOCATION_COLUMN_HINT.test(column.key));
-    return hinted?.key ?? stringColumns[0]?.key ?? null;
-  };
-
   return {
     prompt,
-    normalizedPrompt,
     schema,
-    columns,
-    findColumn,
-    findColumnsInOrder,
-    getFirstColumnByType,
-    getPreferredFromColumn,
+    resolveColumn: (text, options) =>
+      resolveColumnFromText(text, schema, options),
+    resolveColumns: (text, options) => resolveColumnsFromList(text, schema, options),
   };
 };
-
-const applyTopRule: PromptRule = (ctx, acc) => {
-  const topMatch = /\btop\s*(\d+)?\b/i.exec(ctx.prompt);
-  if (!topMatch) return;
-
-  const byMatch = /\btop\s*(?:\d+)?\s+.*?\bby\s+(.+?)(?=$|,|\bwith\b|\bwhere\b|\bthen\b)/i.exec(
-    ctx.prompt,
-  );
-  const count = toCount(topMatch[1], 10);
-  const direction: AISortAction["direction"] = /\blowest|smallest\b/i.test(
-    ctx.prompt,
-  )
-    ? "asc"
-    : "desc";
-  const sortColumn =
-    ctx.findColumn(byMatch?.[1] ?? ctx.prompt, { types: ["number", "date"] }) ??
-    ctx.getFirstColumnByType(["number", "date"]);
-  if (!sortColumn) return;
-
-  acc.setSort({
-    type: "sort",
-    column: sortColumn,
-    direction,
-  });
-  acc.setLimit({
-    type: "limit",
-    count,
-  });
-};
-
-const applyHighestLowestRule: PromptRule = (ctx, acc) => {
-  if (/\b(?:sort|order)\s+by\b/i.test(ctx.prompt)) return;
-
-  const match =
-    /\b(highest|lowest)\s+(.+?)(?=$|,|\bwith\b|\bwhere\b|\bthen\b)/i.exec(
-      ctx.prompt,
-    );
-  if (!match) return;
-
-  const direction: AISortAction["direction"] =
-    normalizeWord(match[1]) === "lowest" ? "asc" : "desc";
-  const sortColumn =
-    ctx.findColumn(match[2], { types: ["number", "date"] }) ??
-    ctx.getFirstColumnByType(["number", "date"]);
-  if (!sortColumn) return;
-
-  acc.setSort({
-    type: "sort",
-    column: sortColumn,
-    direction,
-  });
-
-  if (!acc.hasActionType("limit")) {
-    acc.setLimit({
-      type: "limit",
-      count: 10,
-    });
-  }
-};
-
-const applySortRule: PromptRule = (ctx, acc) => {
-  const match =
-    /\b(?:sort|order)\s+by\s+(.+?)(?=$|,|\bwith\b|\bwhere\b|\bthen\b)/i.exec(
-      ctx.prompt,
-    );
-  if (!match) return;
-
-  const clause = match[1].trim();
-  if (!clause) return;
-
-  let direction: AISortAction["direction"] = "asc";
-  if (
-    /\b(desc|descending|highest|high\s*to\s*low|high-to-low)\b/i.test(clause)
-  ) {
-    direction = "desc";
-  } else if (
-    /\b(asc|ascending|lowest|low\s*to\s*high|low-to-high)\b/i.test(clause)
-  ) {
-    direction = "asc";
-  }
-
-  const cleanedClause = clause.replace(
-    /\b(desc(?:ending)?|asc(?:ending)?|highest|lowest|high\s*to\s*low|high-to-low|low\s*to\s*high|low-to-high)\b/gi,
-    " ",
-  );
-  const column =
-    ctx.findColumn(cleanedClause, {
-      types: ["string", "number", "date", "boolean"],
-    }) ??
-    ctx.findColumn(clause, {
-      types: ["string", "number", "date", "boolean"],
-    });
-  if (!column) return;
-
-  acc.setSort({
-    type: "sort",
-    column,
-    direction,
-  });
-};
-
-const applyGroupByRule: PromptRule = (ctx, acc) => {
-  const match =
-    /\bgroup\s+by\s+(.+?)(?=$|,|\bwith\b|\bwhere\b|\bsort\b|\btop\b)/i.exec(
-      ctx.prompt,
-    );
-  if (!match) return;
-
-  const columns = ctx.findColumnsInOrder(match[1], {
-    types: ["string", "number", "date", "boolean"],
-  });
-  if (columns.length === 0) return;
-
-  acc.setGroup({
-    type: "group",
-    columns,
-  });
-};
-
-const applyGroupMeasureRule: PromptRule = (ctx, acc) => {
-  const match =
-    /\bgroup\s+(.+?)\s+by\s+(.+?)(?=$|,|\bwith\b|\bwhere\b|\bsort\b|\btop\b)/i.exec(
-      ctx.prompt,
-    );
-  if (!match) return;
-  if (/^\s*by\b/i.test(match[1])) return;
-
-  const aggregateColumn = ctx.findColumn(match[1], { types: ["number"] });
-  if (!aggregateColumn) return;
-
-  const groupColumns = ctx.findColumnsInOrder(match[2], {
-    types: ["string", "number", "date", "boolean"],
-  });
-  if (groupColumns.length === 0) return;
-
-  acc.setGroup({
-    type: "group",
-    columns: groupColumns,
-  });
-  acc.setAggregate({
-    type: "aggregate",
-    column: aggregateColumn,
-    fn: "sum",
-    groupBy: groupColumns[0],
-  });
-};
-
-const applyAggregateRule: PromptRule = (ctx, acc) => {
-  const aggregateRegex =
-    /\b(total|sum|average|avg|mean|min|max)\s+(?:of\s+)?(.+?)(?:\s+by\s+(.+?))?(?=$|,|\bwith\b|\bwhere\b|\bsort\b|\btop\b)/gi;
-  let match = aggregateRegex.exec(ctx.prompt);
-
-  while (match) {
-    const fn = mapAggregateFn(match[1] ?? "");
-    const column = ctx.findColumn(match[2] ?? "", { types: ["number"] });
-
-    if (fn && column) {
-      const groupedColumns = match[3]
-        ? ctx.findColumnsInOrder(match[3], {
-            types: ["string", "number", "date", "boolean"],
-          })
-        : [];
-      if (groupedColumns.length > 0) {
-        acc.setGroup({
-          type: "group",
-          columns: groupedColumns,
-        });
-      }
-
-      const activeGroups = groupedColumns.length > 0 ? groupedColumns : acc.getGroupColumns();
-      acc.setAggregate({
-        type: "aggregate",
-        column,
-        fn,
-        groupBy: activeGroups[0],
-      });
-    }
-
-    match = aggregateRegex.exec(ctx.prompt);
-  }
-};
-
-const applyNumericComparisonRule: PromptRule = (ctx, acc) => {
-  const numberColumns = ctx.columns.filter((column) => column.type === "number");
-  if (numberColumns.length === 0) return;
-
-  const seen = new Set<string>();
-  const addComparison = (
-    column: string,
-    operator: AIFilterAction["operator"],
-    value: number,
-  ) => {
-    const key = `${column}::${operator}::${value}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    acc.addFilter({
-      type: "filter",
-      column,
-      operator,
-      value,
-    });
-  };
-
-  numberColumns.forEach((column) => {
-    column.aliases.forEach((alias) => {
-      const normalizedAlias = normalizePhrase(alias);
-      if (!normalizedAlias) return;
-
-      const symbolRegex = new RegExp(
-        `\\b${escapeRegExp(normalizedAlias)}\\b\\s*(>=|<=|>|<|=)\\s*(-?\\d+(?:\\.\\d+)?)`,
-        "gi",
-      );
-      let symbolMatch = symbolRegex.exec(ctx.prompt);
-
-      while (symbolMatch) {
-        const numericValue = Number(symbolMatch[2]);
-        if (Number.isFinite(numericValue)) {
-          addComparison(
-            column.key,
-            mapSymbolComparator(symbolMatch[1]),
-            numericValue,
-          );
-        }
-        symbolMatch = symbolRegex.exec(ctx.prompt);
-      }
-
-      const wordRegex = new RegExp(
-        `\\b${escapeRegExp(normalizedAlias)}\\b\\s+(greater\\s+than\\s+or\\s+equal\\s+to|less\\s+than\\s+or\\s+equal\\s+to|greater\\s+than|less\\s+than|more\\s+than|fewer\\s+than|at\\s+least|at\\s+most|over|under|above|below)\\s*(-?\\d+(?:\\.\\d+)?)`,
-        "gi",
-      );
-      let wordMatch = wordRegex.exec(ctx.prompt);
-
-      while (wordMatch) {
-        const numericValue = Number(wordMatch[2]);
-        const operator = mapWordComparator(wordMatch[1]);
-        if (Number.isFinite(numericValue) && operator) {
-          addComparison(column.key, operator, numericValue);
-        }
-        wordMatch = wordRegex.exec(ctx.prompt);
-      }
-    });
-  });
-};
-
-const applyFromRule: PromptRule = (ctx, acc) => {
-  const match =
-    /\bfrom\s+([a-z0-9][a-z0-9 ._-]*?)(?=$|,|\bwith\b|\bwhere\b|\band\b|\bthen\b|\bsort\b|\bgroup\b|\btop\b)/i.exec(
-      ctx.prompt,
-    );
-  if (!match) return;
-
-  const value = cleanFilterValue(match[1] ?? "");
-  if (!value) return;
-
-  const column = ctx.getPreferredFromColumn();
-  if (!column) return;
-
-  acc.addFilter({
-    type: "filter",
-    column,
-    operator: "equals",
-    value: getComparableValue(value),
-  });
-};
-
-const applyStringContainsRule: PromptRule = (ctx, acc) => {
-  const stringColumns = ctx.columns.filter((column) => column.type === "string");
-  if (stringColumns.length === 0) return;
-
-  stringColumns.forEach((column) => {
-    column.aliases.forEach((alias) => {
-      const normalizedAlias = normalizePhrase(alias);
-      if (!normalizedAlias) return;
-
-      const regex = new RegExp(
-        `\\b${escapeRegExp(normalizedAlias)}\\b\\s+contains\\s+["']?([^,"']+?)["']?(?=$|,|\\bwith\\b|\\bwhere\\b|\\band\\b|\\bthen\\b|\\bsort\\b|\\bgroup\\b|\\btop\\b)`,
-        "i",
-      );
-      const match = regex.exec(ctx.prompt);
-      if (!match) return;
-
-      const value = cleanFilterValue(match[1] ?? "");
-      if (!value) return;
-      acc.addFilter({
-        type: "filter",
-        column: column.key,
-        operator: "contains",
-        value,
-      });
-    });
-  });
-};
-
-const applyStringEqualsRule: PromptRule = (ctx, acc) => {
-  const stringColumns = ctx.columns.filter((column) => column.type === "string");
-  if (stringColumns.length === 0) return;
-
-  stringColumns.forEach((column) => {
-    column.aliases.forEach((alias) => {
-      const normalizedAlias = normalizePhrase(alias);
-      if (!normalizedAlias) return;
-
-      const regex = new RegExp(
-        `\\b${escapeRegExp(normalizedAlias)}\\b\\s*(?:=|is)\\s+["']?([^,"']+?)["']?(?=$|,|\\bwith\\b|\\bwhere\\b|\\band\\b|\\bthen\\b|\\bsort\\b|\\bgroup\\b|\\btop\\b)`,
-        "i",
-      );
-      const match = regex.exec(ctx.prompt);
-      if (!match) return;
-
-      const value = cleanFilterValue(match[1] ?? "");
-      if (!value) return;
-
-      acc.addFilter({
-        type: "filter",
-        column: column.key,
-        operator: "equals",
-        value,
-      });
-    });
-  });
-};
-
-export const DEFAULT_PROMPT_RULES: PromptRule[] = [
-  applyTopRule,
-  applyHighestLowestRule,
-  applySortRule,
-  applyGroupByRule,
-  applyGroupMeasureRule,
-  applyAggregateRule,
-  applyNumericComparisonRule,
-  applyFromRule,
-  applyStringContainsRule,
-  applyStringEqualsRule,
-];

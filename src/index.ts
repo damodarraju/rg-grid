@@ -107,9 +107,10 @@ export type {
   GridSchemaColumnType,
   GridSchemaColumn,
   GridSchema,
+  Rule as NLQRule,
   AIProvider,
   PromptInterpreter,
-} from "./types/aiPromptTypes";
+} from "./types/nlq";
 export type { AIProviderRequest } from "./types/ai";
 
 // ─── Legacy aliases (backward compatible) ────────────────────────────────────

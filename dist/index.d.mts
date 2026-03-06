@@ -32,12 +32,6 @@ type PromptResult = {
     actions: GridAction$1[];
     feedback: string[];
 };
-type AIFilterAction$1 = FilterGridAction;
-type AISortAction$1 = SortGridAction;
-type AIGroupAction$1 = GroupGridAction;
-type AILimitAction$1 = LimitGridAction;
-type AIAggregateAction = AggregateGridAction;
-type AIResponse$1 = PromptResult;
 type GridSchemaColumnType$1 = "string" | "number" | "boolean" | "date" | "unknown";
 type GridSchemaColumn$1 = {
     key: string;
@@ -46,10 +40,20 @@ type GridSchemaColumn$1 = {
 type GridSchema$1 = {
     columns: GridSchemaColumn$1[];
 };
+type Rule$1 = {
+    pattern: RegExp;
+    parse: (match: RegExpMatchArray, schema: GridSchema$1) => GridAction$1[];
+};
 type AIProvider$1 = {
     interpret: (prompt: string, schema: GridSchema$1) => Promise<PromptResult>;
 };
-type PromptInterpreter = (prompt: string, schema: GridSchema$1) => PromptResult;
+type PromptInterpreter = (prompt: string, schema: GridSchema$1) => PromptResult | null;
+type AIFilterAction$1 = FilterGridAction;
+type AISortAction$1 = SortGridAction;
+type AIGroupAction$1 = GroupGridAction;
+type AILimitAction$1 = LimitGridAction;
+type AIAggregateAction = AggregateGridAction;
+type AIResponse$1 = PromptResult;
 
 type CoreRow<T> = {
     id: string | number;
@@ -66,6 +70,8 @@ type ViewRow<T> = {
 type GridApi<T> = {
     getRowId: (row: T, index: number) => string | number;
     getValue: (row: T, columnKey: string) => unknown;
+    getPromptMode?: () => "regular" | "prompt";
+    setPromptMode?: (mode: "regular" | "prompt") => void;
     updateCell: (rowId: string | number, columnKey: string, nextValue: unknown, source?: string) => {
         previousRow: T;
         nextRow: T;
@@ -124,7 +130,7 @@ type FeaturePlugin<T> = {
     setup?: (ctx: GridContext<T>) => void;
     transformRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => CoreRow<T>[];
     finalizeRows?: (rows: CoreRow<T>[], ctx: GridContext<T>) => ViewRow<T>[];
-    renderAbove?: () => React.ReactNode;
+    renderAbove?: (ctx?: GridContext<T>) => React.ReactNode;
     onCellRender?: (ctx: CellRenderContext<T>) => CellRenderResult | void;
     onDataChange?: (ctx: DataChangeContext<T>) => void;
     getPublicApi?: () => Record<string, unknown>;
@@ -530,48 +536,36 @@ declare const huggingFaceProvider: (options?: HuggingFaceProviderOptions) => AIP
 declare const resolveAIProviderFromEnv: (options?: Pick<CreateAIProviderFromEnvOptions, "provider" | "providerEnvVar">) => SupportedAIProvider;
 declare const createAIProviderFromEnv: (options?: CreateAIProviderFromEnvOptions) => AIProvider;
 
+type PromptMode = "regular" | "prompt";
 type AIPromptBarProps = {
     onSubmitPrompt: (prompt: string) => Promise<PromptResult>;
     placeholder?: string;
     suggestions?: string[];
     examples?: string[];
+    promptMode?: PromptMode;
+    onModeChange?: (mode: PromptMode) => void;
 };
-declare const AIPromptBar: ({ onSubmitPrompt, placeholder, suggestions, examples, }: AIPromptBarProps) => react_jsx_runtime.JSX.Element;
-
-type ColumnMatcher = {
-    key: string;
-    type: GridSchemaColumnType$1;
-    aliases: string[];
-};
-type ColumnFilterOptions = {
-    types?: GridSchemaColumnType$1[];
-};
-type PromptRuleContext = {
-    prompt: string;
-    normalizedPrompt: string;
-    schema: GridSchema$1;
-    columns: ColumnMatcher[];
-    findColumn: (text: string, options?: ColumnFilterOptions) => string | null;
-    findColumnsInOrder: (text: string, options?: ColumnFilterOptions) => string[];
-    getFirstColumnByType: (types: GridSchemaColumnType$1[]) => string | null;
-    getPreferredFromColumn: () => string | null;
-};
-type PromptRuleAccumulator = {
-    addFilter: (action: AIFilterAction$1) => void;
-    setSort: (action: AISortAction$1) => void;
-    setGroup: (action: AIGroupAction$1) => void;
-    setLimit: (action: AILimitAction$1) => void;
-    setAggregate: (action: AIAggregateAction) => void;
-    addFeedback: (message: string) => void;
-    hasActionType: (type: GridAction$1["type"]) => boolean;
-    getGroupColumns: () => string[];
-};
-type PromptRule = (ctx: PromptRuleContext, acc: PromptRuleAccumulator) => void;
-declare const createPromptRuleContext: (prompt: string, schema: GridSchema$1) => PromptRuleContext;
-declare const DEFAULT_PROMPT_RULES: PromptRule[];
+declare const AIPromptBar: ({ onSubmitPrompt, placeholder, suggestions, examples, promptMode, onModeChange, }: AIPromptBarProps) => react_jsx_runtime.JSX.Element;
 
 declare const buildFeedbackFromActions: (actions: GridAction$1[]) => string[];
 declare const validatePromptResult: (result: unknown, schema: GridSchema$1) => PromptResult;
-declare const parsePrompt: (prompt: string, schema: GridSchema$1, rules?: PromptRule[]) => PromptResult;
+declare const parsePrompt: (prompt: string, schema: GridSchema$1, rules?: Rule$1[]) => PromptResult | null;
 
-export { type AIAggregateAction, type AIFilterAction$1 as AIFilterAction, type AIGroupAction$1 as AIGroupAction, type AILimitAction$1 as AILimitAction, AIPromptBar, type AIPromptPluginApi, type AIPromptPluginOptions, type AIProvider$1 as AIProvider, type AIProviderRequest, type AIResponse$1 as AIResponse, type AISortAction$1 as AISortAction, AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, type CreateAIProviderFromEnvOptions, DEFAULT_PROMPT_RULES, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GeminiProviderOptions, type GridAction$1 as GridAction, type GridApi, type GridContext, type GridFilterOperator$1 as GridFilterOperator, type GridPlugin, type GridPluginHooks, type GridRulesState, type GridSchema$1 as GridSchema, type GridSchemaColumn$1 as GridSchemaColumn, type GridSchemaColumnType$1 as GridSchemaColumnType, type GroqProviderOptions, type HuggingFaceProviderOptions, type LegacyGridPlugin, type OpenAIProviderOptions, type PromptInterpreter, type PromptResult, type PromptRule, type PromptRuleAccumulator, type PromptRuleContext, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type SupportedAIProvider, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, aiPromptPlugin, buildFeedbackFromActions, createAIProviderFromEnv, createPromptRuleContext, geminiProvider, groqProvider, huggingFaceProvider, openAIProvider, parsePrompt, resolveAIProviderFromEnv, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin, validatePromptResult };
+type ResolveColumnOptions = {
+    types?: GridSchemaColumnType$1[];
+};
+declare const DEFAULT_PROMPT_RULES: Rule$1[];
+type PromptRule = Rule$1;
+type PromptRuleContext = {
+    prompt: string;
+    schema: GridSchema$1;
+    resolveColumn: (text: string, options?: ResolveColumnOptions) => string | null;
+    resolveColumns: (text: string, options?: ResolveColumnOptions) => string[];
+};
+type PromptRuleAccumulator = {
+    actions: GridAction$1[];
+    feedback: string[];
+};
+declare const createPromptRuleContext: (prompt: string, schema: GridSchema$1) => PromptRuleContext;
+
+export { type AIAggregateAction, type AIFilterAction$1 as AIFilterAction, type AIGroupAction$1 as AIGroupAction, type AILimitAction$1 as AILimitAction, AIPromptBar, type AIPromptPluginApi, type AIPromptPluginOptions, type AIProvider$1 as AIProvider, type AIProviderRequest, type AIResponse$1 as AIResponse, type AISortAction$1 as AISortAction, AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, type CreateAIProviderFromEnvOptions, DEFAULT_PROMPT_RULES, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GeminiProviderOptions, type GridAction$1 as GridAction, type GridApi, type GridContext, type GridFilterOperator$1 as GridFilterOperator, type GridPlugin, type GridPluginHooks, type GridRulesState, type GridSchema$1 as GridSchema, type GridSchemaColumn$1 as GridSchemaColumn, type GridSchemaColumnType$1 as GridSchemaColumnType, type GroqProviderOptions, type HuggingFaceProviderOptions, type LegacyGridPlugin, type Rule$1 as NLQRule, type OpenAIProviderOptions, type PromptInterpreter, type PromptResult, type PromptRule, type PromptRuleAccumulator, type PromptRuleContext, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type SupportedAIProvider, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, aiPromptPlugin, buildFeedbackFromActions, createAIProviderFromEnv, createPromptRuleContext, geminiProvider, groqProvider, huggingFaceProvider, openAIProvider, parsePrompt, resolveAIProviderFromEnv, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin, validatePromptResult };

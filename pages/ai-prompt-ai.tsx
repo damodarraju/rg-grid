@@ -11,9 +11,8 @@ import { validatePromptResult } from "@/parser/promptParser";
 import type {
   AIProvider,
   GridSchema,
-  PromptInterpreter,
   PromptResult,
-} from "@/types/aiPromptTypes";
+} from "@/types/nlq";
 import type { SupportedAIProvider } from "@/plugins/aiProvider";
 
 type ProviderKeyStatus = Record<SupportedAIProvider, boolean>;
@@ -163,11 +162,6 @@ Response:
 }`;
 };
 
-const FORCE_AI_PARSER: PromptInterpreter = () => ({
-  actions: [],
-  feedback: [],
-});
-
 export default function AIPromptAIPage() {
   const customers = useMemo(() => createCustomerDataset(600), []);
   const [activeProvider, setActiveProvider] =
@@ -245,7 +239,6 @@ export default function AIPromptAIPage() {
     () =>
       aiPromptPlugin<CustomerRow>({
         provider: aiProvider,
-        parser: FORCE_AI_PARSER,
       }),
     [aiProvider],
   );
@@ -265,12 +258,18 @@ export default function AIPromptAIPage() {
         </div>
 
         <p className="mt-2 text-sm text-grey-300">
-          Prompts are interpreted through an AI provider ({activeProvider}) on{" "}
+          Prompts run with local NLQ first and fall back to AI provider (
+          {activeProvider}) when no rule matches, on{" "}
           {customers.length} rows.
         </p>
         <p className="mt-2 text-xs text-grey-300">
-          This page forces provider mode (local parser bypassed) so you can test
-          AI-only behavior.
+          This keeps behavior in sync with the local page while still enabling AI
+          fallback for unsupported prompts.
+        </p>
+        <p className="mt-2 text-xs text-grey-300">
+          Try: "Show top customers by revenue", "Customers from Germany",
+          "Revenue &gt; 10000", "Group by country then customer", "Total revenue by
+          country".
         </p>
 
         <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-2">
@@ -320,4 +319,3 @@ export default function AIPromptAIPage() {
     </div>
   );
 }
-
