@@ -110,6 +110,9 @@ export type AdvancedTableProps<T> = {
   getRowId?: (row: T, index: number) => string | number;
   maxBodyHeight?: number | string;
   pagination?: boolean;
+  /** Show or hide the built-in global search input. Defaults to true.
+   *  Set to false when another plugin (for example aiPromptPlugin) owns the query UX. */
+  showSearchInput?: boolean;
   searchRightSideElement?: ReactElement;
   loading?: boolean;
   handleRowClicked?: (row: T, index: number, router: unknown) => void;
@@ -348,6 +351,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     getRowId,
     maxBodyHeight,
     pagination = true,
+    showSearchInput = true,
     searchRightSideElement,
     loading = false,
     handleRowClicked,
@@ -421,9 +425,6 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     useState<AILimitAction | null>(null);
   const [promptAggregateAction, setPromptAggregateActionState] =
     useState<AIAggregateAction | null>(null);
-  const [promptMode, setPromptModeState] = useState<"regular" | "prompt">(
-    "regular",
-  );
   const [promptTreeVersion, setPromptTreeVersion] = useState(0);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
   const [originalColumnWidths, setOriginalColumnWidths] = useState<
@@ -731,7 +732,6 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     setPromptGroupColumns([]);
     setPromptLimitActionState(null);
     setPromptAggregateActionState(null);
-    setPromptModeState("regular");
     setPromptTreeVersion((version) => version + 1);
     isUserAction.current = true;
     setCurrentPage(1);
@@ -739,14 +739,12 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
   const setPromptFilterAction = useCallback((action: AIFilterAction) => {
     setPromptFilters((prev) => [...prev, action]);
-    setPromptModeState("prompt");
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
 
   const setPromptSortAction = useCallback((action: AISortAction) => {
     setPromptSortConfig({ key: action.column, direction: action.direction });
-    setPromptModeState("prompt");
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
@@ -767,14 +765,12 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       });
       return merged;
     });
-    setPromptModeState("prompt");
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
 
   const setPromptLimitAction = useCallback((action: AILimitAction) => {
     setPromptLimitActionState(action);
-    setPromptModeState("prompt");
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
@@ -795,7 +791,6 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
         return [...prev, action.groupBy!.trim()];
       });
     }
-    setPromptModeState("prompt");
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
@@ -842,8 +837,6 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     sortConfig.key,
   ]);
   const isPromptModeActive = promptModeSummaries.length > 0;
-  const effectivePromptMode: "regular" | "prompt" =
-    isPromptModeActive || promptMode === "prompt" ? "prompt" : "regular";
 
   // Sorting
   const handleSort = (colKey: string) => {
@@ -1353,14 +1346,6 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     () => ({
       getRowId: resolveRowId,
       getValue,
-      getPromptMode: () => effectivePromptMode,
-      setPromptMode: (mode) => {
-        if (mode === "regular") {
-          resetPromptActions();
-          return;
-        }
-        setPromptModeState("prompt");
-      },
       updateCell,
       resetPromptActions,
       setFilter: setPromptFilterAction,
@@ -1371,7 +1356,6 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     }),
     [
       getValue,
-      effectivePromptMode,
       resetPromptActions,
       resolveRowId,
       setPromptAggregateAction,
@@ -2059,32 +2043,35 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
             <React.Fragment key={`rg-above-${index}`}>{node}</React.Fragment>
           ) : null,
         )}
-        {/* Search */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-2 sm:gap-3 mt-4">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full">
-            <div className="relative flex-1 min-w-[200px] w-full sm:max-w-sm">
-              <Input
-                placeholder="Search…"
-                className="rg-search-input bg-white rounded-lg border border-grey-100 py-2 text-xs sm:text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400 dark:bg-slate-950 dark:border-slate-800 relative z-0"
-                onChange={(e) => {
-                  setSearchTerm(e.target.value);
-                  isUserAction.current = true;
-                  setCurrentPage(1);
-                }}
-              />
+        {(showSearchInput || searchRightSideElement || effectiveShowThemeSwitch) && (
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-2 sm:gap-3 mt-4">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full">
+              {showSearchInput && (
+                <div className="relative flex-1 min-w-[200px] w-full sm:max-w-sm">
+                  <Input
+                    placeholder="Search…"
+                    className="rg-search-input bg-white rounded-lg border border-grey-100 py-2 text-xs sm:text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400 dark:bg-slate-950 dark:border-slate-800 relative z-0"
+                    onChange={(e) => {
+                      setSearchTerm(e.target.value);
+                      isUserAction.current = true;
+                      setCurrentPage(1);
+                    }}
+                  />
+                </div>
+              )}
+              {searchRightSideElement}
+              {/* Theme switch — hidden when external theme wrapper is detected */}
+              {effectiveShowThemeSwitch && (
+                <DarkLightModeSwitch
+                  theme={theme}
+                  onChange={setTheme}
+                  persist={false}
+                  syncWithDocumentClass={false}
+                />
+              )}
             </div>
-            {searchRightSideElement}
-            {/* Theme switch — hidden when external theme wrapper is detected */}
-            {effectiveShowThemeSwitch && (
-              <DarkLightModeSwitch
-                theme={theme}
-                onChange={setTheme}
-                persist={false}
-                syncWithDocumentClass={false}
-              />
-            )}
           </div>
-        </div>
+        )}
 
         {/* Active Filter Chips */}
         {Object.entries(activeFilters).some(

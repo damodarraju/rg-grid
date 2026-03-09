@@ -167,16 +167,10 @@ export const aiPromptPlugin = <T extends Record<string, unknown>>({
       if (ctx) {
         gridContext = ctx;
       }
-      const runtimeContext = ctx ?? gridContext;
-
       return React.createElement(AIPromptBar, {
         onSubmitPrompt: runPrompt,
         placeholder,
         suggestions: suggestions ?? examples,
-        promptMode: runtimeContext?.api.getPromptMode?.() ?? "regular",
-        onModeChange: (mode) => {
-          runtimeContext?.api.setPromptMode?.(mode);
-        },
       });
     },
     getPublicApi: (): AIPromptPluginApi => ({

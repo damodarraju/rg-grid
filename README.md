@@ -120,6 +120,9 @@ export default function Page() {
 - Added prompt bar suggestions and post-execution feedback UI.
 - Added aggregate rendering support in grouped rows.
 - Added parser utility exports (`parsePrompt`, `validatePromptResult`, rule APIs).
+- Consolidated prompt demos into one page (`/ai-prompt-demo`) with a Local NLQ / AI fallback toggle.
+- Added `showSearchInput` grid prop so prompt-driven tables can run with a single query bar.
+- Added backward-compatible redirects from `/ai-prompt-local` and `/ai-prompt-ai` to `/ai-prompt-demo`.
 - Added realistic AI demo dataset with 600 customer rows on `/ai-prompt-demo`.
 - Added parser tests in `src/parser/__tests__/promptParser.test.ts`.
 
@@ -262,11 +265,14 @@ const data: Customer[] = [
   columns={columns}
   sortable
   pagination
+  showSearchInput={false}
   plugins={[
     aiPromptPlugin(),
   ]}
 />;
 ```
+
+`showSearchInput={false}` is recommended with `aiPromptPlugin()` so users see one unified query bar instead of both the default grid search input and prompt input.
 
 ### Prompt examples
 
@@ -331,6 +337,25 @@ const plugin = aiPromptPlugin({ provider });
 ```
 
 The provider is called only when local parsing returns no actionable match.
+
+### Runtime engine toggle (Local NLQ vs AI fallback)
+
+```tsx
+const [engineMode, setEngineMode] = useState<"nlq" | "ai">("nlq");
+
+const promptPlugin = aiPromptPlugin({
+  provider: engineMode === "ai" ? provider : undefined,
+});
+
+<RGGrid
+  data={data}
+  columns={columns}
+  showSearchInput={false}
+  plugins={[promptPlugin]}
+/>;
+```
+
+This gives users one table with a simple engine toggle, instead of maintaining separate pages.
 
 ### Parser utilities
 
@@ -492,7 +517,9 @@ If RGGrid helps your team:
 Copy-paste this page to get a working table with the AI prompt bar:
 
 In this repo, a ready-to-run page is available at `/ai-prompt-demo`.
-It uses the local parser-first `aiPromptPlugin()` with a realistic 600-row customer dataset.
+It uses one table with a prompt-engine toggle:
+- `Local NLQ`: parser-only mode (no AI API calls)
+- `AI fallback`: local parser first, then provider fallback when no rule matches
 
 ```tsx
 import "@rg-grid/rg-grid/styles.css";
@@ -531,6 +558,7 @@ export default function AIPromptTablePage() {
       defaultPageSize={10}
       sortable
       pagination
+      showSearchInput={false}
       rowReorderable
       showRowDragHandle
       getRowId={(row) => row.id}

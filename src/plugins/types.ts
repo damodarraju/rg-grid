@@ -25,8 +25,6 @@ export type ViewRow<T> = {
 export type GridApi<T> = {
   getRowId: (row: T, index: number) => string | number;
   getValue: (row: T, columnKey: string) => unknown;
-  getPromptMode?: () => "regular" | "prompt";
-  setPromptMode?: (mode: "regular" | "prompt") => void;
   updateCell: (
     rowId: string | number,
     columnKey: string,

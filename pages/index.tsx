@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import Link from "next/link";
 import AdvancedTable, {
   Column,
   type RGGridHandle,
@@ -1521,14 +1522,22 @@ export default function Home() {
 
   return (
     <main className="p-8 min-h-screen bg-white-150 dark:bg-slate-950 transition-colors duration-200">
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold text-dark-300 dark:text-slate-100">
-          RGGrid Company Accounts
-        </h1>
-        <p className="text-sm text-grey-300 mt-1 dark:text-slate-400">
-          {SAMPLE_DATA.length} accounts · sorting, filtering, pagination &amp;
-          column resizing
-        </p>
+      <div className="mb-6 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold text-dark-300 dark:text-slate-100">
+            RGGrid Company Accounts
+          </h1>
+          <p className="text-sm text-grey-300 mt-1 dark:text-slate-400">
+            {SAMPLE_DATA.length} accounts · sorting, filtering, pagination &amp;
+            column resizing
+          </p>
+        </div>
+        <Link
+          href="/ai-prompt-demo"
+          className="inline-flex items-center rounded-lg border border-grey-100 bg-white px-3 py-1.5 text-xs font-semibold text-primary-500 hover:border-primary-300 transition-colors dark:bg-slate-900 dark:border-slate-700"
+        >
+          Open Prompt Demo
+        </Link>
       </div>
 
       <div className="space-y-12">

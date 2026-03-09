@@ -70,8 +70,6 @@ type ViewRow<T> = {
 type GridApi<T> = {
     getRowId: (row: T, index: number) => string | number;
     getValue: (row: T, columnKey: string) => unknown;
-    getPromptMode?: () => "regular" | "prompt";
-    setPromptMode?: (mode: "regular" | "prompt") => void;
     updateCell: (rowId: string | number, columnKey: string, nextValue: unknown, source?: string) => {
         previousRow: T;
         nextRow: T;
@@ -299,6 +297,9 @@ type AdvancedTableProps<T> = {
     getRowId?: (row: T, index: number) => string | number;
     maxBodyHeight?: number | string;
     pagination?: boolean;
+    /** Show or hide the built-in global search input. Defaults to true.
+     *  Set to false when another plugin (for example aiPromptPlugin) owns the query UX. */
+    showSearchInput?: boolean;
     searchRightSideElement?: ReactElement;
     loading?: boolean;
     handleRowClicked?: (row: T, index: number, router: unknown) => void;
@@ -536,16 +537,13 @@ declare const huggingFaceProvider: (options?: HuggingFaceProviderOptions) => AIP
 declare const resolveAIProviderFromEnv: (options?: Pick<CreateAIProviderFromEnvOptions, "provider" | "providerEnvVar">) => SupportedAIProvider;
 declare const createAIProviderFromEnv: (options?: CreateAIProviderFromEnvOptions) => AIProvider;
 
-type PromptMode = "regular" | "prompt";
 type AIPromptBarProps = {
     onSubmitPrompt: (prompt: string) => Promise<PromptResult>;
     placeholder?: string;
     suggestions?: string[];
     examples?: string[];
-    promptMode?: PromptMode;
-    onModeChange?: (mode: PromptMode) => void;
 };
-declare const AIPromptBar: ({ onSubmitPrompt, placeholder, suggestions, examples, promptMode, onModeChange, }: AIPromptBarProps) => react_jsx_runtime.JSX.Element;
+declare const AIPromptBar: ({ onSubmitPrompt, placeholder, suggestions, examples, }: AIPromptBarProps) => react_jsx_runtime.JSX.Element;
 
 declare const buildFeedbackFromActions: (actions: GridAction$1[]) => string[];
 declare const validatePromptResult: (result: unknown, schema: GridSchema$1) => PromptResult;
