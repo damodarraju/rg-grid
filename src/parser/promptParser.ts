@@ -1,15 +1,14 @@
 import type {
   AIAggregateAction,
   AIFilterAction,
-  AIGroupAction,
   AILimitAction,
   AISortAction,
-  GridAction,
   GridFilterOperator,
   GridSchema,
   PromptResult,
   Rule,
 } from "../types/nlq";
+import type { GridCommand } from "../grid/gridCommands";
 import { DEFAULT_PROMPT_RULES } from "./rules";
 
 const FILTER_OPERATORS = new Set<GridFilterOperator>([
@@ -24,8 +23,7 @@ const SORT_DIRECTIONS = new Set<AISortAction["direction"]>(["asc", "desc"]);
 const AGGREGATE_FNS = new Set<AIAggregateAction["fn"]>([
   "sum",
   "avg",
-  "min",
-  "max",
+  "count",
 ]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -116,7 +114,7 @@ const asString = (value: unknown): string | null => {
   return normalized.length > 0 ? normalized : null;
 };
 
-const buildActionFeedback = (action: GridAction): string => {
+const buildActionFeedback = (action: GridCommand): string => {
   if (action.type === "filter") {
     if (action.operator === "contains") {
       return `Filtered ${action.column} contains "${String(action.value)}"`;
@@ -127,25 +125,24 @@ const buildActionFeedback = (action: GridAction): string => {
     return `Sorted by ${action.column} (${action.direction})`;
   }
   if (action.type === "group") {
-    return `Grouped by ${action.columns.join(", ")}`;
+    return `Grouped by ${action.column}`;
   }
   if (action.type === "limit") {
-    return `Showing top ${action.count} rows`;
+    return `Showing top ${action.value} rows`;
   }
-  const groupedSuffix = action.groupBy ? ` by ${action.groupBy}` : "";
-  return `Aggregated ${action.column} with ${action.fn}${groupedSuffix}`;
+  return `Aggregated ${action.column} with ${action.fn}`;
 };
 
-export const buildFeedbackFromActions = (actions: GridAction[]): string[] => {
+export const buildFeedbackFromActions = (actions: GridCommand[]): string[] => {
   return actions.map((action) => buildActionFeedback(action));
 };
 
 const normalizePromptActions = (
   actionsInput: unknown[],
   schema: GridSchema,
-): GridAction[] => {
+): GridCommand[] => {
   const columnsByLower = normalizeColumnMap(schema);
-  const normalizedActions: GridAction[] = [];
+  const normalizedActions: GridCommand[] = [];
   const groupColumns: string[] = [];
   let sortAction: AISortAction | null = null;
   let limitAction: AILimitAction | null = null;
@@ -210,9 +207,9 @@ const normalizePromptActions = (
     }
 
     if (type === "limit") {
-      const count = toPositiveInt(entry.count);
-      if (!count) return;
-      limitAction = { type: "limit", count };
+      const value = toPositiveInt(entry.value ?? entry.count);
+      if (!value) return;
+      limitAction = { type: "limit", value };
       return;
     }
 
@@ -221,26 +218,25 @@ const normalizePromptActions = (
       const fn = asString(entry.fn) as AIAggregateAction["fn"] | null;
       const groupBy = resolveColumn(entry.groupBy, columnsByLower);
       if (!column || !fn || !AGGREGATE_FNS.has(fn)) return;
+      if (groupBy) {
+        mergeGroupColumns([groupBy]);
+      }
       aggregateAction = {
         type: "aggregate",
         column,
         fn,
-        groupBy: groupBy ?? undefined,
       };
     }
   });
 
   if (sortAction) normalizedActions.push(sortAction);
   if (groupColumns.length > 0) {
-    normalizedActions.push({ type: "group", columns: groupColumns });
+    groupColumns.forEach((column) => {
+      normalizedActions.push({ type: "group", column });
+    });
   }
-  const normalizedAggregate = aggregateAction as AIAggregateAction | null;
-  if (normalizedAggregate) {
-    const aggregateWithGroup =
-      !normalizedAggregate.groupBy && groupColumns.length > 0
-        ? { ...normalizedAggregate, groupBy: groupColumns[0] }
-        : normalizedAggregate;
-    normalizedActions.push(aggregateWithGroup);
+  if (aggregateAction) {
+    normalizedActions.push(aggregateAction);
   }
   if (limitAction) normalizedActions.push(limitAction);
 
@@ -266,7 +262,7 @@ const parseSegment = (
   segment: string,
   schema: GridSchema,
   rules: Rule[],
-): GridAction[] => {
+): GridCommand[] => {
   for (const rule of rules) {
     const match = segment.match(rule.pattern);
     if (!match) continue;
@@ -285,7 +281,7 @@ export const parsePrompt = (
   if (!normalized) return null;
 
   const segments = splitPromptSegments(normalized);
-  const rawActions: GridAction[] = [];
+  const rawActions: GridCommand[] = [];
 
   segments.forEach((segment) => {
     const actions = parseSegment(segment, schema, rules);

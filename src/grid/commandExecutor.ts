@@ -1,6 +1,7 @@
 import type { GridSchemaColumn } from "./columnManager";
 import type { GridCommand } from "./gridCommands";
 import { validateCommands } from "./gridCommands";
+import { guardCommands } from "./commandGuard";
 import {
   aggregateValues,
   compareCellValues,
@@ -158,7 +159,8 @@ export const executeCommands = (
   commands: GridCommand[],
   schema: GridSchemaColumn[],
 ): CommandExecutionResult => {
-  const validation = validateCommands(commands, schema);
+  const guardedCommands = guardCommands(commands, schema);
+  const validation = validateCommands(guardedCommands, schema);
   const validCommands = validation.commands;
 
   const filters = validCommands.filter(

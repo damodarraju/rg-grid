@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { useMemo } from "react";
-import RGGrid from "@/components/RGGrid";
+import RGGridAnalytics from "@/components/RGGridAnalytics";
 import {
   analyticsColumns,
   createAnalyticsDataset,
@@ -33,7 +33,7 @@ export default function AIDemoPage() {
         action buttons.
       </p>
 
-      <RGGrid
+      <RGGridAnalytics
         data={data}
         columns={analyticsColumns}
         title="AI Query Engine"

@@ -1,3 +1,5 @@
+import type { GridCommand } from "../grid/gridCommands";
+
 export type GridFilterOperator =
   | "equals"
   | ">"
@@ -6,45 +8,14 @@ export type GridFilterOperator =
   | "<="
   | "contains";
 
-export type FilterGridAction = {
-  type: "filter";
-  column: string;
-  operator: GridFilterOperator;
-  value: unknown;
-};
-
-export type SortGridAction = {
-  type: "sort";
-  column: string;
-  direction: "asc" | "desc";
-};
-
-export type GroupGridAction = {
-  type: "group";
-  columns: string[];
-};
-
-export type LimitGridAction = {
-  type: "limit";
-  count: number;
-};
-
-export type AggregateGridAction = {
-  type: "aggregate";
-  column: string;
-  fn: "sum" | "avg" | "min" | "max";
-  groupBy?: string;
-};
-
-export type GridAction =
-  | FilterGridAction
-  | SortGridAction
-  | GroupGridAction
-  | LimitGridAction
-  | AggregateGridAction;
+export type AIFilterAction = Extract<GridCommand, { type: "filter" }>;
+export type AISortAction = Extract<GridCommand, { type: "sort" }>;
+export type AIGroupAction = Extract<GridCommand, { type: "group" }>;
+export type AILimitAction = Extract<GridCommand, { type: "limit" }>;
+export type AIAggregateAction = Extract<GridCommand, { type: "aggregate" }>;
 
 export type PromptResult = {
-  actions: GridAction[];
+  actions: GridCommand[];
   feedback: string[];
 };
 
@@ -66,7 +37,7 @@ export type GridSchema = {
 
 export type Rule = {
   pattern: RegExp;
-  parse: (match: RegExpMatchArray, schema: GridSchema) => GridAction[];
+  parse: (match: RegExpMatchArray, schema: GridSchema) => GridCommand[];
 };
 
 export type AIProvider = {
@@ -78,11 +49,6 @@ export type PromptInterpreter = (
   schema: GridSchema,
 ) => PromptResult | null;
 
-export type AIFilterAction = FilterGridAction;
-export type AISortAction = SortGridAction;
-export type AIGroupAction = GroupGridAction;
-export type AILimitAction = LimitGridAction;
-export type AIAggregateAction = AggregateGridAction;
 export type AIResponse = PromptResult;
 
 export const DEFAULT_AI_PROMPT_SUGGESTIONS = [
@@ -97,4 +63,3 @@ export const DEFAULT_AI_PROMPT_SUGGESTIONS = [
 ];
 
 export const DEFAULT_AI_PROMPT_EXAMPLES = DEFAULT_AI_PROMPT_SUGGESTIONS;
-

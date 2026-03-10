@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { useMemo } from "react";
-import RGGrid from "@/components/RGGrid";
+import RGGridAnalytics from "@/components/RGGridAnalytics";
 import {
   analyticsColumns,
   createAnalyticsDataset,
@@ -31,7 +31,7 @@ export default function InsightsDemoPage() {
         to run anomaly detection/insight analysis and chart generation for the current result.
       </p>
 
-      <RGGrid
+      <RGGridAnalytics
         data={data}
         columns={analyticsColumns}
         title="Automated Insights + Anomaly Detection"

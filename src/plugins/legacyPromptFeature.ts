@@ -3,15 +3,15 @@ import AIPromptBar from "../components/AIPromptBar";
 import { parsePrompt, validatePromptResult } from "../parser/promptParser";
 import type {
   AIProvider,
-  GridAction,
   GridSchema,
   GridSchemaColumnType,
   PromptInterpreter,
   PromptResult,
 } from "../types/nlq";
+import type { GridCommand } from "../grid/gridCommands";
 import type { FeaturePlugin, GridApi, GridContext } from "./types";
 
-export type AIPromptPluginOptions<T> = {
+export type LegacyPromptFeatureOptions<T> = {
   provider?: AIProvider;
   parser?: PromptInterpreter;
   placeholder?: string;
@@ -21,7 +21,7 @@ export type AIPromptPluginOptions<T> = {
   onError?: (error: Error) => void;
 };
 
-export type AIPromptPluginApi = {
+export type LegacyPromptFeatureApi = {
   runPrompt: (prompt: string) => Promise<PromptResult>;
   getLastResult: () => PromptResult | null;
   getLastResponse: () => PromptResult | null;
@@ -70,7 +70,7 @@ const ensurePromptApi = <T,>(api: GridApi<T>): void => {
   }
 };
 
-const dispatchAction = <T,>(api: GridApi<T>, action: GridAction): void => {
+const dispatchAction = <T,>(api: GridApi<T>, action: GridCommand): void => {
   if (action.type === "filter") {
     api.setFilter?.(action);
     return;
@@ -100,7 +100,7 @@ const toError = (error: unknown): Error => {
   return new Error("Prompt interpretation failed.");
 };
 
-export const aiPromptPlugin = <T extends Record<string, unknown>>({
+export const legacyPromptFeature = <T extends Record<string, unknown>>({
   provider,
   parser = parsePrompt,
   placeholder,
@@ -108,7 +108,7 @@ export const aiPromptPlugin = <T extends Record<string, unknown>>({
   examples,
   onActionsApplied,
   onError,
-}: AIPromptPluginOptions<T> = {}): FeaturePlugin<T> => {
+}: LegacyPromptFeatureOptions<T> = {}): FeaturePlugin<T> => {
   let gridContext: GridContext<T> | null = null;
   let lastResult: PromptResult | null = null;
   let lastError: string | null = null;
@@ -159,7 +159,7 @@ export const aiPromptPlugin = <T extends Record<string, unknown>>({
   };
 
   return {
-    name: "aiPrompt",
+    name: "legacyPromptFeature",
     setup: (ctx) => {
       gridContext = ctx;
     },
@@ -173,7 +173,7 @@ export const aiPromptPlugin = <T extends Record<string, unknown>>({
         suggestions: suggestions ?? examples,
       });
     },
-    getPublicApi: (): AIPromptPluginApi => ({
+    getPublicApi: (): LegacyPromptFeatureApi => ({
       runPrompt,
       getLastResult: () => lastResult,
       getLastResponse: () => lastResult,

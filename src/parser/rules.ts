@@ -1,9 +1,9 @@
 import type {
-  GridAction,
   GridSchema,
   GridSchemaColumnType,
   Rule,
 } from "../types/nlq";
+import type { GridCommand } from "../grid/gridCommands";
 
 const LOCATION_COLUMN_HINT = /(country|region|state|city|location|market|nation)/i;
 
@@ -210,6 +210,12 @@ const cleanValue = (value: string): string => {
     .trim();
 };
 
+const toGroupCommands = (
+  columns: string[],
+): Array<Extract<GridCommand, { type: "group" }>> => {
+  return columns.map((column) => ({ type: "group", column }));
+};
+
 const TOP_N_RULE: Rule = {
   pattern: /top(?:\s+(\d+))?\s+.*by\s+([a-zA-Z0-9_. ]+)/i,
   parse: (match, schema) => {
@@ -220,7 +226,7 @@ const TOP_N_RULE: Rule = {
 
     return [
       { type: "sort", column, direction: "desc" },
-      { type: "limit", count: toInt(match[1], 10) },
+      { type: "limit", value: toInt(match[1], 10) },
     ];
   },
 };
@@ -352,12 +358,11 @@ const GROUP_MEASURE_RULE: Rule = {
     if (!measure || groupColumns.length === 0) return [];
 
     return [
-      { type: "group", columns: groupColumns },
+      ...toGroupCommands(groupColumns),
       {
         type: "aggregate",
         column: measure,
         fn: "sum",
-        groupBy: groupColumns[0],
       },
     ];
   },
@@ -371,7 +376,7 @@ const GROUP_BY_THEN_RULE: Rule = {
       schema,
     );
     if (columns.length === 0) return [];
-    return [{ type: "group", columns }];
+    return toGroupCommands(columns);
   },
 };
 
@@ -380,7 +385,7 @@ const GROUP_BY_RULE: Rule = {
   parse: (match, schema) => {
     const columns = resolveColumnsFromList(match[1] ?? "", schema);
     if (columns.length === 0) return [];
-    return [{ type: "group", columns }];
+    return toGroupCommands(columns);
   },
 };
 
@@ -394,8 +399,8 @@ const TOTAL_BY_RULE: Rule = {
     if (!column || groupColumns.length === 0) return [];
 
     return [
-      { type: "group", columns: groupColumns },
-      { type: "aggregate", column, fn: "sum", groupBy: groupColumns[0] },
+      ...toGroupCommands(groupColumns),
+      { type: "aggregate", column, fn: "sum" },
     ];
   },
 };
@@ -411,8 +416,8 @@ const AVERAGE_BY_RULE: Rule = {
     if (!column || groupColumns.length === 0) return [];
 
     return [
-      { type: "group", columns: groupColumns },
-      { type: "aggregate", column, fn: "avg", groupBy: groupColumns[0] },
+      ...toGroupCommands(groupColumns),
+      { type: "aggregate", column, fn: "avg" },
     ];
   },
 };
@@ -448,7 +453,7 @@ export type PromptRuleContext = {
   ) => string[];
 };
 export type PromptRuleAccumulator = {
-  actions: GridAction[];
+  actions: GridCommand[];
   feedback: string[];
 };
 

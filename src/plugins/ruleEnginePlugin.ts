@@ -1,5 +1,5 @@
 import type { GridCommand, GridCommandBatch } from "../grid/gridCommands";
-import type { GridPlugin } from "../grid/pluginSystem";
+import type { GridInstance, GridPlugin } from "../grid/pluginSystem";
 
 const sortCommands = (
   commands: GridCommandBatch,
@@ -61,15 +61,17 @@ export type RuleEnginePluginApi = {
 };
 
 export const ruleEnginePlugin = (): GridPlugin => {
-  return {
+  const plugin: GridPlugin = {
     name: "ruleEnginePlugin",
-    install: (grid) => {
+    install: (grid: GridInstance): void => {
       const api: RuleEnginePluginApi = {
         normalizeCommands: sortCommands,
       };
 
-      grid.setFeature("ruleEnginePlugin", api);
+      grid.setFeature<RuleEnginePluginApi>("ruleEnginePlugin", api);
       grid.onBeforeExecute((commands) => api.normalizeCommands(commands));
     },
   };
+
+  return plugin;
 };

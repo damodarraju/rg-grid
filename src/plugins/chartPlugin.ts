@@ -1,7 +1,7 @@
 import type { GridSchemaColumn } from "../grid/columnManager";
 import type { GridCommand } from "../grid/gridCommands";
 import type { GridRow } from "../grid/rowModel";
-import type { GridPlugin } from "../grid/pluginSystem";
+import type { GridInstance, GridPlugin } from "../grid/pluginSystem";
 import {
   generateChartConfig,
   generateChartFromCommands,
@@ -20,6 +20,8 @@ export type ChartIntent = {
   metric?: string;
 };
 
+export type DeterministicChartConfig = ChartIntent;
+
 export type ChartPlugin = {
   name: "chartPlugin";
   createFromCommands: (
@@ -27,6 +29,11 @@ export type ChartPlugin = {
     commands: GridCommand[],
     preferredType?: ChartType,
   ) => ChartConfig | null;
+  createFromConfig: (
+    rows: GridRow[],
+    config: DeterministicChartConfig,
+  ) => ChartConfig | null;
+  // Backward-compatible alias.
   createFromIntent: (rows: GridRow[], intent: ChartIntent) => ChartConfig | null;
   getLastChart: () => ChartConfig | null;
 };
@@ -51,6 +58,14 @@ export const createChartPlugin = (options: ChartPluginOptions): ChartPlugin => {
       );
       return publish(chart);
     },
+    createFromConfig: (rows, config) => {
+      const chart = generateChartConfig(rows, options.schema, {
+        chart: config.chart,
+        groupBy: config.groupBy,
+        metric: config.metric,
+      });
+      return publish(chart);
+    },
     createFromIntent: (rows, intent) => {
       const chart = generateChartConfig(rows, options.schema, {
         chart: intent.chart,
@@ -66,9 +81,9 @@ export const createChartPlugin = (options: ChartPluginOptions): ChartPlugin => {
 export const chartPlugin = (options: Omit<ChartPluginOptions, "schema"> & {
   schema?: GridSchemaColumn[];
 } = {}): GridPlugin => {
-  return {
+  const plugin: GridPlugin = {
     name: "chartPlugin",
-    install: (grid) => {
+    install: (grid: GridInstance): void => {
       const api = createChartPlugin({
         ...options,
         schema: options.schema ?? grid.getSchema(),
@@ -76,4 +91,6 @@ export const chartPlugin = (options: Omit<ChartPluginOptions, "schema"> & {
       grid.setFeature<ChartPlugin>("chartPlugin", api);
     },
   };
+
+  return plugin;
 };

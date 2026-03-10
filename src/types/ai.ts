@@ -1,36 +1,14 @@
+import type { GridCommand } from "../grid/gridCommands";
+
 export type GridFilterOperator = "equals" | ">" | "<" | "contains";
 
-export type AIFilterAction = {
-  type: "filter";
-  column: string;
-  operator: GridFilterOperator;
-  value: unknown;
-};
-
-export type AISortAction = {
-  type: "sort";
-  column: string;
-  direction: "asc" | "desc";
-};
-
-export type AIGroupAction = {
-  type: "group";
-  column: string;
-};
-
-export type AILimitAction = {
-  type: "limit";
-  count: number;
-};
-
-export type GridAction =
-  | AIFilterAction
-  | AISortAction
-  | AIGroupAction
-  | AILimitAction;
+export type AIFilterAction = Extract<GridCommand, { type: "filter" }>;
+export type AISortAction = Extract<GridCommand, { type: "sort" }>;
+export type AIGroupAction = Extract<GridCommand, { type: "group" }>;
+export type AILimitAction = Extract<GridCommand, { type: "limit" }>;
 
 export type AIResponse = {
-  actions: GridAction[];
+  actions: GridCommand[];
 };
 
 export type GridSchemaColumnType =
@@ -107,13 +85,6 @@ const parseJsonValue = (value: string): unknown => {
 const isRecord = (value: unknown): value is UnknownRecord =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
-const assertNonEmptyString = (value: unknown, field: string): string => {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new Error(`Invalid "${field}" in AI action.`);
-  }
-  return value.trim();
-};
-
 const normalizeToken = (value: string): string =>
   value.trim().toLowerCase().replace(/[\s_-]+/g, "");
 
@@ -130,7 +101,7 @@ const resolveKnownColumn = (
   throw new Error(`Unknown column "${raw}" in AI action.`);
 };
 
-const resolveActionType = (value: UnknownRecord): GridAction["type"] => {
+const resolveActionType = (value: UnknownRecord): GridCommand["type"] => {
   const candidates = [value.type, value.action, value.operation, value.kind];
 
   for (const candidate of candidates) {
@@ -416,7 +387,7 @@ const resolveLimitCount = (value: UnknownRecord): number => {
     if (normalized !== null && normalized >= 1) return normalized;
   }
 
-  throw new Error('Limit action "count" must be a positive integer.');
+  throw new Error('Limit action "value" must be a positive integer.');
 };
 
 const validateFilterAction = (
@@ -465,10 +436,10 @@ const validateGroupAction = (
 };
 
 const validateLimitAction = (value: UnknownRecord): AILimitAction => {
-  const count = resolveLimitCount(value);
+  const limitValue = resolveLimitCount(value);
   return {
     type: "limit",
-    count,
+    value: limitValue,
   };
 };
 
@@ -477,7 +448,7 @@ export const parseAIResponse = (payload: string | AIResponse): AIResponse => {
 
   if (Array.isArray(parsed)) {
     return {
-      actions: parsed as GridAction[],
+      actions: parsed as GridCommand[],
     };
   }
 
@@ -487,25 +458,25 @@ export const parseAIResponse = (payload: string | AIResponse): AIResponse => {
 
   if (Array.isArray(parsed.actions)) {
     return {
-      actions: parsed.actions as GridAction[],
+      actions: parsed.actions as GridCommand[],
     };
   }
 
   if (Array.isArray(parsed.operations)) {
     return {
-      actions: parsed.operations as GridAction[],
+      actions: parsed.operations as GridCommand[],
     };
   }
 
   if (Array.isArray(parsed.steps)) {
     return {
-      actions: parsed.steps as GridAction[],
+      actions: parsed.steps as GridCommand[],
     };
   }
 
   if (isRecord(parsed.action)) {
     return {
-      actions: [parsed.action as GridAction],
+      actions: [parsed.action as GridCommand],
     };
   }
 
@@ -522,7 +493,7 @@ export const validateAIResponse = (
     validColumnsByLower.set(column.key.toLowerCase(), column.key);
   });
 
-  const actions: GridAction[] = [];
+  const actions: GridCommand[] = [];
 
   response.actions.forEach((action) => {
     if (!isRecord(action)) {
@@ -605,7 +576,7 @@ Response:
 {
   "actions": [
     { "type": "sort", "column": "revenue", "direction": "desc" },
-    { "type": "limit", "count": 10 }
+    { "type": "limit", "value": 10 }
   ]
 }
 

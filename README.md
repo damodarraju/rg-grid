@@ -97,9 +97,11 @@ export default function Page() {
 ### Advanced Features
 
 - Deterministic plugin system
-- AI prompt plugin with local regex parser (natural language → typed grid actions)
+- NLQ parser plugin (schema-aware, deterministic)
+- AI query plugin with JSON validation, retry, and NLQ fallback
+- Command safety guard (schema checks + limit caps)
+- Conversational query history for follow-ups
 - Dynamic column detection from grid schema
-- Multi-step prompt actions (filter + sort + group + aggregate + limit)
 - Rules engine (sync + async)
 - Audit trail
 - Workflow states + transitions
@@ -110,21 +112,24 @@ export default function Page() {
 
 ---
 
+# 🧱 Core vs Analytics
+
+- `RGGrid` is the core grid: sorting, filtering, pagination, row/column models, and feature plugins only.
+- `RGGridAnalytics` composes the analytics layer and auto-installs `analyticsSuite`.
+- Core `RGGrid` does not import any AI modules.
+
+---
+
 # 🆕 What's New (Analytics + Production Hardening)
 
-- Added full AI-native analytics modules under `src/grid`, `src/ai`, `src/plugins`, `src/charts`, and `src/insights`.
-- Added analytics-focused `RGGrid` component with deterministic `GridCommand[]` execution.
-- Added prompt scope control (`auto`, `fresh`, `continue`) for reliable full-table vs follow-up behavior.
-- Added smarter grouped result rendering: grouped dimension first, tree expansion with row-level detail.
-- Added manual user-triggered insights and chart generation (button or imperative API).
-- Added multi-provider AI query support (`openai`, `groq`, `gemini`, `huggingface`) with NLQ fallback.
-- Added richer, consistent analytics demo dataset and expanded generic/complex prompt sets for all demos.
-- Added analytics demo routes:
-  - `/demo/ai-query`
-  - `/demo/nlq-query`
-  - `/demo/insights`
-- Hardened production behavior with per-grid isolated state (no cross-instance Zustand leakage).
-- Added API-first imperative methods for analytics operations (execute/append/query/chart/insight/history).
+- Unified on a single deterministic `GridCommand` type across AI, NLQ, and engine execution.
+- Added `commandGuard` safety checks before execution (schema-aware, limit caps, supported ops).
+- Added query history store with `fresh` and `continue` scopes for conversational follow-ups.
+- AI query pipeline now validates JSON, retries once on validation failure, and falls back to NLQ parsing.
+- AI responses are schema-aware and must not include JSX/HTML/table/column definitions.
+- AI chart requests return chart configuration only and follow a deterministic chart pipeline.
+- `RGGridAnalytics` composes the analytics plugins automatically; core `RGGrid` stays AI-free.
+- Plugins standardized on the `GridPlugin` interface and install via `grid.use(plugin)`.
 
 ---
 
@@ -144,25 +149,41 @@ This project now includes an AI-native analytics layer on top of RG Grid with:
 - On-demand insights (manual trigger button / API)
 - Explain Dataset (summary stats + AI narrative)
 - Anomaly detection (mean/std-dev/z-score + sudden deltas)
-- AI-generated charts (manual trigger button / API)
+- AI-generated charts (chart config only → deterministic chart generator → Recharts renderer; charts do not mutate grid state)
 - AI query suggestions engine (click-to-run prompts)
 - Multi-provider AI support (`openai`, `groq`, `gemini`, `huggingface`)
 - Conversational query history for follow-ups like `Only for Q3`
 
 ## Command Contract
 
-All NLQ/AI results are translated to deterministic commands:
+All NLQ/AI results are translated to deterministic commands.
+The canonical type lives in `src/grid/gridCommands.ts`:
 
 ```ts
 type GridCommand =
   | { type: "sort"; column: string; direction: "asc" | "desc" }
-  | { type: "filter"; column: string; operator: string; value: any }
+  | { type: "filter"; column: string; operator: string; value: unknown }
   | { type: "group"; column: string }
   | { type: "aggregate"; column: string; fn: "sum" | "avg" | "count" }
   | { type: "limit"; value: number };
 ```
 
 Execution always runs through `src/grid/commandExecutor.ts`.
+
+Command safety is enforced before execution:
+
+- `src/grid/commandGuard.ts` drops unsafe commands (unknown columns, invalid limit, unsupported ops).
+- `commandExecutor` is the only place where commands affect the grid engine.
+
+Chart requests use a separate, deterministic contract:
+
+```ts
+type AIChartConfig = {
+  chart: "bar" | "line" | "pie" | "area" | "scatter" | "graph";
+  groupBy?: string;
+  metric?: string; // sum(column) | avg(column) | count(column)
+};
+```
 
 Imperative API stays API-first:
 
@@ -182,21 +203,77 @@ export interface GridPlugin {
 }
 ```
 
-`RGGrid` installs plugins with `grid.use(plugin)` and ships built-ins:
+Plugins must interact through the grid API and must not mutate internal grid state.
+
+`RGGridAnalytics` installs plugins with `grid.use(plugin)` and ships built-ins:
 
 - `aiQueryPlugin`
 - `nlqPlugin`
 - `ruleEnginePlugin`
 - `insightsPlugin`
 - `chartPlugin`
+- `analyticsSuite` (one-shot orchestrator)
+
+## Minimal Setup + Feature Toggles
+
+Use `RGGridAnalytics` with `analyticsFeatures` to enable/disable capabilities without custom wiring:
+
+```tsx
+<RGGridAnalytics
+  data={rows}
+  columns={columns}
+  analyticsFeatures={{
+    ruleEngine: true,
+    nlq: true,
+    aiQuery: true,
+    charts: true,
+    insights: true,
+    explainDataset: true,
+    suggestions: true,
+  }}
+/>
+```
+
+`analyticsFeatures` flags:
+
+- `ruleEngine`
+- `nlq`
+- `aiQuery`
+- `charts`
+- `insights`
+- `explainDataset`
+- `suggestions`
+
+You can inject custom plugins via `analyticsPlugins` while keeping built-in suite behavior.
+
+## AI Provider Keys
+
+AI mode uses the server route `pages/api/ai-complete.ts`.
+Add keys in `.env.local`:
+
+```bash
+AI_PROVIDER=openai
+OPENAI_API_KEY=your_openai_key
+GROQ_API_KEY=your_groq_key
+GEMINI_API_KEY=your_gemini_key
+HUGGINGFACE_API_KEY=your_huggingface_key
+```
+
+Optional default provider for UI selection:
+
+```bash
+NEXT_PUBLIC_AI_PROVIDER=openai
+```
+
+When AI keys are missing for a provider, deterministic NLQ still works.
 
 ## Analytics Grid Quick Start
 
 ```tsx
 import { useRef } from "react";
 import {
-  AnalyticsRGGrid,
-  type RGGridApi,
+  RGGridAnalytics,
+  type RGGridAnalyticsApi,
   type GridColumnDefinition,
 } from "@rg-grid/rg-grid";
 
@@ -216,10 +293,10 @@ const columns: GridColumnDefinition<Row>[] = [
 ];
 
 export default function Page() {
-  const apiRef = useRef<RGGridApi>(null);
+  const apiRef = useRef<RGGridAnalyticsApi>(null);
 
   return (
-    <AnalyticsRGGrid
+    <RGGridAnalytics
       ref={apiRef}
       data={rows}
       columns={columns}
@@ -238,16 +315,47 @@ export default function Page() {
 }
 ```
 
+## Advanced Suite Configuration
+
+```tsx
+import {
+  RGGridAnalytics,
+  createDefaultProviderManager,
+} from "@rg-grid/rg-grid";
+
+const providerManager = createDefaultProviderManager("/api/ai-complete");
+
+<RGGridAnalytics
+  data={rows}
+  columns={columns}
+  aiProviderManager={providerManager}
+  aiMaxHistory={20}
+  analyticsFeatures={{
+    ruleEngine: true,
+    nlq: true,
+    aiQuery: true,
+    charts: true,
+    insights: true,
+    explainDataset: true,
+    suggestions: true,
+  }}
+  analyticsPlugins={[
+    // optional custom plugins
+  ]}
+/>;
+```
+
 ## Prompt Scope Behavior
 
 - `Scope: Auto` infers follow-ups for prompts like `Only for Q3` and preserves prior intent.
 - `Scope: New from full table` starts from raw dataset and ignores prior command context.
 - `Scope: Continue current result` always merges with the current command/result context.
+- Internally, query history appends commands for `continue` and resets for `fresh`.
 
 ## Module Layout
 
-- `src/grid/`: core engine, schema/column manager, row model, command execution
-- `src/plugins/`: `nlqPlugin`, `aiQueryPlugin`, `insightsPlugin`, `chartPlugin`
+- `src/grid/`: core engine, schema/column manager, row model, command guard, command execution, query history
+- `src/plugins/`: `analyticsSuite`, `nlqPlugin`, `aiQueryPlugin`, `insightsPlugin`, `chartPlugin`, `ruleEnginePlugin`
 - `src/ai/`: provider manager + provider adapters + prompt/response pipeline
 - `src/charts/`: chart generation + Recharts renderer
 - `src/insights/`: business insights + anomaly detection + dataset explanation
@@ -260,8 +368,16 @@ export default function Page() {
 ## Data Flow
 
 ```text
-Prompt -> NLQ or AI Provider -> JSON -> GridCommand[] -> commandExecutor
-      -> Grid rows -> (optional manual) Insights/Anomaly + Chart generation -> UI panels
+NLQ:
+Prompt -> nlqParser -> GridCommand[] -> commandGuard -> commandExecutor
+
+AI (commands):
+Prompt -> AI Provider -> validateAIResponse -> queryTranslator -> GridCommand[]
+     -> commandGuard -> commandExecutor
+     -> if validation fails: retry once, then fallback to NLQ parser
+
+AI (charts):
+Prompt -> AI Provider -> validateAIResponse -> chartGenerator -> chartRenderer (Recharts)
 ```
 
 ## Demo Usage
@@ -371,151 +487,24 @@ const workflow = {
 
 ---
 
-## AI Prompt Plugin
+## NLQ + AI Query
 
-Use natural language prompts to apply structured grid actions (filter, sort, group, limit, aggregate) through a local rule-based parser.
-
-Default behavior is fully local (no AI API call). The parser uses your grid column schema dynamically and supports multi-step prompts.
-In local benchmarks, prompt parsing runs in sub-millisecond to low-millisecond time per query.
-
-```tsx
-import "@rg-grid/rg-grid/styles.css";
-import { RGGrid, aiPromptPlugin } from "@rg-grid/rg-grid";
-import type { Column } from "@rg-grid/rg-grid";
-
-type Customer = {
-  id: number;
-  customer: string;
-  country: string;
-  revenue: number;
-  orders: number;
-  date: string;
-};
-
-const columns: Column<Customer>[] = [
-  { key: "customer", label: "Customer", sortable: true, showFilter: true },
-  { key: "country", label: "Country", sortable: true, showFilter: true },
-  { key: "revenue", label: "Revenue", sortable: true, align: "right" },
-  { key: "orders", label: "Orders", sortable: true, align: "right" },
-  { key: "date", label: "Date", sortable: true },
-];
-
-const data: Customer[] = [
-  { id: 1, customer: "ACME Corp", country: "Germany", revenue: 120000, orders: 40, date: "2024-01-02" },
-  { id: 2, customer: "Globex", country: "USA", revenue: 95000, orders: 28, date: "2024-02-10" },
-  { id: 3, customer: "Initech", country: "Germany", revenue: 87000, orders: 35, date: "2024-03-14" },
-  { id: 4, customer: "Umbrella", country: "UK", revenue: 143000, orders: 52, date: "2024-01-21" },
-];
-
-<RGGrid
-  data={data}
-  columns={columns}
-  sortable
-  pagination
-  showSearchInput={false}
-  plugins={[
-    aiPromptPlugin(),
-  ]}
-/>;
-```
-
-`showSearchInput={false}` is recommended with `aiPromptPlugin()` so users see one unified query bar instead of both the default grid search input and prompt input.
-
-### Prompt examples
-
-- Show top customers by revenue
-- Customers from Germany
-- Sort by highest revenue
-- Group revenue by country
-- Group by country then customer
-- Revenue > 10000
-- Orders < 5
-- Total revenue by country
-
-### Action schema
+For analytics, prefer `RGGridAnalytics` which installs the full suite automatically.
+For lower-level usage, the NLQ parser can be used directly:
 
 ```ts
-type GridAction =
-  | {
-      type: "filter";
-      column: string;
-      operator: "equals" | ">" | "<" | ">=" | "<=" | "contains";
-      value: unknown;
-    }
-  | { type: "sort"; column: string; direction: "asc" | "desc" }
-  | { type: "group"; columns: string[] }
-  | { type: "limit"; count: number }
-  | { type: "aggregate"; column: string; fn: "sum" | "avg" | "min" | "max"; groupBy?: string };
+import { createNLQPlugin } from "@rg-grid/rg-grid";
 
-type PromptResult = {
-  actions: GridAction[];
-  feedback: string[];
-};
-```
-
-### Prompt result format
-
-```json
-{
-  "actions": [
-    { "type": "sort", "column": "revenue", "direction": "desc" },
-    { "type": "limit", "count": 10 }
-  ],
-  "feedback": ["Sorted by revenue (desc)", "Showing top 10 rows"]
-}
-```
-
-### Optional provider fallback
-
-If parser rules do not match, you can optionally provide a fallback provider:
-
-```ts
-import { aiPromptPlugin } from "@rg-grid/rg-grid";
-import type { AIProvider, GridSchema, PromptResult } from "@rg-grid/rg-grid";
-
-const provider: AIProvider = {
-  interpret: async (prompt: string, schema: GridSchema): Promise<PromptResult> => {
-    // Custom AI integration
-    return { actions: [], feedback: ["No actions returned."] };
-  },
-};
-
-const plugin = aiPromptPlugin({ provider });
-```
-
-The provider is called only when local parsing returns no actionable match.
-
-### Runtime engine toggle (Local NLQ vs AI fallback)
-
-```tsx
-const [engineMode, setEngineMode] = useState<"nlq" | "ai">("nlq");
-
-const promptPlugin = aiPromptPlugin({
-  provider: engineMode === "ai" ? provider : undefined,
+const nlq = createNLQPlugin();
+const result = nlq.parse("Top 10 customers by revenue", {
+  schema,
+  previousCommands: [],
 });
-
-<RGGrid
-  data={data}
-  columns={columns}
-  showSearchInput={false}
-  plugins={[promptPlugin]}
-/>;
 ```
 
-This gives users one table with a simple engine toggle, instead of maintaining separate pages.
-
-### Parser utilities
-
-You can also use parser APIs directly:
-
-```ts
-import {
-  parsePrompt,
-  validatePromptResult,
-  DEFAULT_PROMPT_RULES,
-  createPromptRuleContext,
-} from "@rg-grid/rg-grid";
-```
+AI query results are schema-aware, JSON-only, and translate to `GridCommand[]`.
+The AI pipeline validates responses, retries once on validation errors, and falls back to NLQ parsing if needed.
+AI responses must not include JSX, HTML, table definitions, or column definitions.
 
 ---
 
@@ -580,51 +569,41 @@ type Employee = {
 # 📦 Main Exports
 
 ```ts
-import { RGGrid, AdvancedTable, DarkLightModeSwitch } from "@rg-grid/rg-grid";
+import {
+  RGGrid,
+  RGGridAnalytics,
+  AdvancedTable,
+  DarkLightModeSwitch,
+} from "@rg-grid/rg-grid";
 
 import {
-  useFeaturePipeline,
-  useTreeFeaturePlugin,
-  useFilteringFeaturePlugin,
-  useSortingFeaturePlugin,
-  useRowReorderFeaturePlugin,
-  usePaginationFeaturePlugin,
-  useRulesPlugin,
-  useAuditPlugin,
-  useWorkflowPlugin,
-  aiPromptPlugin,
-  parsePrompt,
-  validatePromptResult,
-  buildFeedbackFromActions,
-  DEFAULT_PROMPT_RULES,
-  createPromptRuleContext,
-  openAIProvider,
-  groqProvider,
-  geminiProvider,
-  huggingFaceProvider,
-  resolveAIProviderFromEnv,
-  createAIProviderFromEnv,
+  createCoreEngine,
+  createGridInstance,
+  analyticsSuite,
+  nlqPlugin,
+  aiQueryPlugin,
+  insightsPlugin,
+  chartPlugin,
+  ruleEnginePlugin,
+  createNLQPlugin,
+  createAIQueryPlugin,
+  createDefaultProviderManager,
+  buildAIQueryRequest,
+  validateAIResponse,
+  translateAIResponse,
+  generateChartConfig,
+  ChartRenderer,
 } from "@rg-grid/rg-grid";
 
 import type {
   RGGridProps,
-  RGGridHandle,
-  Column,
-  FeaturePlugin,
-  TreeConfig,
-  Rule,
-  AuditLog,
-  WorkflowConfig,
-  AIAggregateAction,
-  GridAction,
-  PromptResult,
-  PromptRule,
-  PromptRuleContext,
-  PromptRuleAccumulator,
-  AIProvider,
-  AIResponse,
-  AIProviderRequest,
-  SupportedAIProvider,
+  RGGridAnalyticsProps,
+  RGGridAnalyticsApi,
+  GridCommand,
+  GridCommandBatch,
+  GridSchemaColumn,
+  GridPlugin,
+  GridInstance,
 } from "@rg-grid/rg-grid";
 ```
 
@@ -659,57 +638,54 @@ If RGGrid helps your team:
 
 ---
 
-# 🧪 AI Prompt Table (End-to-End Example)
-
-Copy-paste this page to get a working table with the AI prompt bar:
-
-In this repo, a ready-to-run page is available at `/ai-prompt-demo`.
-It uses one table with a prompt-engine toggle:
-- `Local NLQ`: parser-only mode (no AI API calls)
-- `AI fallback`: local parser first, then provider fallback when no rule matches
+# 🧪 RGGridAnalytics (End-to-End Example)
 
 ```tsx
-import "@rg-grid/rg-grid/styles.css";
-import { RGGrid, aiPromptPlugin } from "@rg-grid/rg-grid";
-import type { Column } from "@rg-grid/rg-grid";
+import { useRef } from "react";
+import {
+  RGGridAnalytics,
+  type RGGridAnalyticsApi,
+  type GridColumnDefinition,
+} from "@rg-grid/rg-grid";
 
 type Customer = {
   id: number;
   customer: string;
   country: string;
   revenue: number;
-  orders: number;
-  date: string;
+  quarter: "Q1" | "Q2" | "Q3" | "Q4";
 };
 
-const customerColumns: Column<Customer>[] = [
-  { key: "customer", label: "Customer", sortable: true, showFilter: true },
-  { key: "country", label: "Country", sortable: true, showFilter: true },
-  { key: "revenue", label: "Revenue", sortable: true, align: "right" },
-  { key: "orders", label: "Orders", sortable: true, align: "right" },
-  { key: "date", label: "Date", sortable: true },
+const columns: GridColumnDefinition<Customer>[] = [
+  { key: "customer", label: "Customer" },
+  { key: "country", label: "Country" },
+  { key: "revenue", label: "Revenue" },
+  { key: "quarter", label: "Quarter" },
 ];
 
-const customerData: Customer[] = [
-  { id: 1, customer: "ACME Corp", country: "Germany", revenue: 120000, orders: 40, date: "2024-01-02" },
-  { id: 2, customer: "Globex", country: "USA", revenue: 95000, orders: 28, date: "2024-02-10" },
-  { id: 3, customer: "Initech", country: "Germany", revenue: 87000, orders: 35, date: "2024-03-14" },
-  { id: 4, customer: "Umbrella", country: "UK", revenue: 143000, orders: 52, date: "2024-01-21" },
-];
+export default function AnalyticsPage() {
+  const apiRef = useRef<RGGridAnalyticsApi>(null);
 
-export default function AIPromptTablePage() {
   return (
-    <RGGrid
-      data={customerData}
-      columns={customerColumns}
-      defaultPageSize={10}
-      sortable
-      pagination
-      showSearchInput={false}
-      rowReorderable
-      showRowDragHandle
-      getRowId={(row) => row.id}
-      plugins={[aiPromptPlugin()]}
+    <RGGridAnalytics
+      ref={apiRef}
+      data={rows}
+      columns={columns}
+      defaultQueryMode="ai"
+      defaultProvider="openai"
+      promptSuggestions={["Top 10 customers by revenue", "Only for Q3"]}
+      analyticsFeatures={{
+        ruleEngine: true,
+        nlq: true,
+        aiQuery: true,
+        charts: true,
+        insights: true,
+        explainDataset: true,
+        suggestions: true,
+      }}
+      showQueryInput
+      showCharts
+      showInsights
     />
   );
 }

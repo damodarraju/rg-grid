@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { useMemo } from "react";
-import RGGrid from "@/components/RGGrid";
+import RGGridAnalytics from "@/components/RGGridAnalytics";
 import {
   analyticsColumns,
   createAnalyticsDataset,
@@ -32,7 +32,7 @@ export default function NLQDemoPage() {
         click the action buttons.
       </p>
 
-      <RGGrid
+      <RGGridAnalytics
         data={data}
         columns={analyticsColumns}
         title="Deterministic Natural Language Query"

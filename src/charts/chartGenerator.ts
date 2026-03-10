@@ -1,8 +1,11 @@
-import type { GridSchemaColumn } from "../grid/columnManager";
+import {
+  resolveSchemaColumn,
+  type GridSchemaColumn,
+} from "../grid/columnManager";
 import type { GridCommand } from "../grid/gridCommands";
 import type { GridRow } from "../grid/rowModel";
 
-export type ChartType = "bar" | "line" | "pie" | "area";
+export type ChartType = "bar" | "line" | "pie" | "area" | "scatter" | "graph";
 
 export type ChartConfig = {
   type: ChartType;
@@ -32,13 +35,28 @@ const toNumber = (value: unknown): number | null => {
   return null;
 };
 
-const parseMetric = (metric: string | undefined): MetricDefinition | null => {
+const parseMetric = (
+  metric: string | undefined,
+  schema: GridSchemaColumn[],
+): MetricDefinition | null => {
   if (!metric) return null;
-  const match = metric.trim().toLowerCase().match(/^(sum|avg|count)\(([^)]+)\)$/i);
-  if (!match) return null;
+  const expression = metric.trim().toLowerCase();
+  const match = expression.match(/^(sum|avg|count)\(([^)]+)\)$/i);
+  if (match) {
+    const resolved = resolveSchemaColumn(match[2].trim(), schema);
+    if (!resolved) return null;
+    return {
+      fn: match[1] as MetricDefinition["fn"],
+      column: resolved,
+    };
+  }
+
+  // Fallback: treat plain metric column names as SUM(column).
+  const plainColumn = resolveSchemaColumn(metric.trim(), schema);
+  if (!plainColumn) return null;
   return {
-    fn: match[1] as MetricDefinition["fn"],
-    column: match[2].trim(),
+    fn: "sum",
+    column: plainColumn,
   };
 };
 
@@ -46,7 +64,9 @@ const aggregateByGroup = (
   rows: GridRow[],
   groupBy: string,
   metric: MetricDefinition,
+  metricKeyOverride?: string,
 ): GridRow[] => {
+  const metricKey = metricKeyOverride ?? metric.column;
   const map = new Map<string, { sum: number; count: number }>();
 
   rows.forEach((row) => {
@@ -76,7 +96,7 @@ const aggregateByGroup = (
 
     return {
       [groupBy]: key,
-      [metric.column]: value,
+      [metricKey]: value,
     };
   });
 };
@@ -89,6 +109,83 @@ const findFirstColumnByType = (
   return found ? found.name : null;
 };
 
+const normalizeChartType = (chart: ChartType | undefined): ChartType => {
+  if (!chart) return "bar";
+  if (chart === "graph") return "line";
+  return chart;
+};
+
+const quarterRank = (value: unknown): number | null => {
+  if (typeof value !== "string") return null;
+  const match = value.trim().toUpperCase().match(/^Q([1-4])$/);
+  if (!match) return null;
+  return Number(match[1]);
+};
+
+const yearRank = (value: unknown): number | null => {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "string") return null;
+  if (!/^\d{4}$/.test(value.trim())) return null;
+  return Number(value.trim());
+};
+
+const sortChartData = (
+  data: GridRow[],
+  xKey: string,
+  yKey: string,
+  chartType: ChartType,
+): GridRow[] => {
+  const quarters = data.map((row) => quarterRank(row[xKey]));
+  if (quarters.every((value) => value !== null)) {
+    return [...data].sort(
+      (left, right) => (quarterRank(left[xKey]) ?? 0) - (quarterRank(right[xKey]) ?? 0),
+    );
+  }
+
+  const years = data.map((row) => yearRank(row[xKey]));
+  if (years.every((value) => value !== null)) {
+    return [...data].sort(
+      (left, right) => (yearRank(left[xKey]) ?? 0) - (yearRank(right[xKey]) ?? 0),
+    );
+  }
+
+  if (chartType === "bar" || chartType === "pie") {
+    return [...data].sort(
+      (left, right) => (toNumber(right[yKey]) ?? 0) - (toNumber(left[yKey]) ?? 0),
+    );
+  }
+
+  return data;
+};
+
+const compactPieData = (
+  data: GridRow[],
+  xKey: string,
+  yKey: string,
+  maxSlices = 8,
+): GridRow[] => {
+  if (data.length <= maxSlices) return data;
+
+  const sorted = [...data].sort(
+    (left, right) => (toNumber(right[yKey]) ?? 0) - (toNumber(left[yKey]) ?? 0),
+  );
+  const keep = sorted.slice(0, maxSlices - 1);
+  const overflow = sorted.slice(maxSlices - 1);
+  const overflowValue = overflow.reduce((sum, row) => sum + (toNumber(row[yKey]) ?? 0), 0);
+
+  if (overflowValue <= 0) {
+    return keep;
+  }
+
+  return [
+    ...keep,
+    {
+      [xKey]: "Other",
+      [yKey]: overflowValue,
+    },
+  ];
+};
+
 export const generateChartConfig = (
   rows: GridRow[],
   schema: GridSchemaColumn[],
@@ -96,8 +193,20 @@ export const generateChartConfig = (
 ): ChartConfig | null => {
   if (rows.length === 0) return null;
 
-  const groupBy = input.groupBy ?? findFirstColumnByType(schema, "string");
-  const metric = parseMetric(input.metric ?? undefined);
+  const requestedGroupBy = input.groupBy
+    ? resolveSchemaColumn(input.groupBy, schema)
+    : null;
+  if (input.groupBy && !requestedGroupBy) {
+    return null;
+  }
+
+  const groupBy =
+    requestedGroupBy ??
+    findFirstColumnByType(schema, "string") ??
+    findFirstColumnByType(schema, "date") ??
+    schema[0]?.name;
+  const metric = parseMetric(input.metric ?? undefined, schema);
+  if (input.metric && !metric) return null;
 
   if (!groupBy) return null;
 
@@ -107,13 +216,22 @@ export const generateChartConfig = (
       column: "count",
     };
 
-  const data = aggregateByGroup(rows, groupBy, resolvedMetric);
-  const chartType = input.chart ?? "bar";
-  const yKey = resolvedMetric.column;
+  const metricKey =
+    resolvedMetric.column === groupBy
+      ? resolvedMetric.fn === "count"
+        ? "count"
+        : `${resolvedMetric.fn}_${resolvedMetric.column}`
+      : resolvedMetric.column;
+
+  const chartType = normalizeChartType(input.chart);
+  const yKey = metricKey;
+  const aggregated = aggregateByGroup(rows, groupBy, resolvedMetric, metricKey);
+  const sorted = sortChartData(aggregated, groupBy, yKey, chartType);
+  const data = chartType === "pie" ? compactPieData(sorted, groupBy, yKey) : sorted;
 
   return {
     type: chartType,
-    title: `${resolvedMetric.fn.toUpperCase()}(${yKey}) by ${groupBy}`,
+    title: `${resolvedMetric.fn.toUpperCase()}(${resolvedMetric.column}) by ${groupBy}`,
     data,
     xKey: groupBy,
     yKey,

@@ -18,7 +18,7 @@ describe("parsePrompt", () => {
 
     expect(result?.actions).toEqual([
       { type: "sort", column: "revenue", direction: "desc" },
-      { type: "limit", count: 5 },
+      { type: "limit", value: 5 },
     ]);
   });
 
@@ -65,7 +65,11 @@ describe("parsePrompt", () => {
     expect(result?.actions).toEqual([
       {
         type: "group",
-        columns: ["country", "customer"],
+        column: "country",
+      },
+      {
+        type: "group",
+        column: "customer",
       },
     ]);
   });
@@ -75,8 +79,8 @@ describe("parsePrompt", () => {
     expect(result).not.toBeNull();
 
     expect(result?.actions).toEqual([
-      { type: "group", columns: ["country"] },
-      { type: "aggregate", column: "revenue", fn: "sum", groupBy: "country" },
+      { type: "group", column: "country" },
+      { type: "aggregate", column: "revenue", fn: "sum" },
     ]);
   });
 });

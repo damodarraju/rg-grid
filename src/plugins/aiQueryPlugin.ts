@@ -1,6 +1,5 @@
 import type { GridSchemaColumn } from "../grid/columnManager";
 import {
-  mergeFollowUpCommands,
   type GridCommand,
   type GridCommandBatch,
 } from "../grid/gridCommands";
@@ -11,12 +10,20 @@ import {
 import {
   createDefaultProviderManager,
   type AIProviderName,
+  type AIQueryRequest,
   type ConversationMessage,
   type ProviderManager,
 } from "../ai/providerManager";
-import { translateAIResponse, type ChartIntent } from "../ai/queryTranslator";
+import { translateAIResponse } from "../ai/queryTranslator";
+import {
+  validateAIResponse,
+  type AIChartConfig,
+} from "../ai/responseValidator";
 import { resolveContinuationFromScope } from "../ai/queryScope";
-import type { GridPlugin } from "../grid/pluginSystem";
+import type { GridInstance, GridPlugin } from "../grid/pluginSystem";
+import type { GridEngineSnapshot } from "../grid/coreEngine";
+import { createQueryHistory } from "../grid/queryHistory";
+import type { NLQPlugin } from "./nlqPlugin";
 
 export type QueryScope = "auto" | "fresh" | "continue";
 
@@ -27,15 +34,14 @@ export type QueryHistoryItem = {
   scope: QueryScope;
   rawResponse: string;
   commands: GridCommand[];
-  chart: ChartIntent | null;
+  chartConfig: AIChartConfig | null;
   timestamp: string;
   errors: string[];
 };
 
 export type AIQueryPluginResult = {
   commands: GridCommand[];
-  chart: ChartIntent | null;
-  insightHint: string | null;
+  chartConfig: AIChartConfig | null;
   errors: string[];
   historyItem: QueryHistoryItem;
 };
@@ -43,11 +49,9 @@ export type AIQueryPluginResult = {
 export type AIQueryPluginOptions = {
   schema: GridSchemaColumn[];
   providerManager?: ProviderManager;
-  executeCommands: (
-    commands: GridCommandBatch,
-    context?: { chart: ChartIntent | null; insightHint: string | null },
-  ) => void;
+  executeCommands: (commands: GridCommandBatch) => void;
   getCurrentCommands?: () => GridCommandBatch;
+  parseNLQFallback?: (prompt: string, context: NLQFallbackContext) => GridCommandBatch;
   maxHistory?: number;
 };
 
@@ -55,7 +59,13 @@ export type AIQueryGridPluginOptions = {
   schema?: GridSchemaColumn[];
   providerManager?: ProviderManager;
   maxHistory?: number;
-  onExecute?: AIQueryPluginOptions["executeCommands"];
+  onExecute?: (snapshot: GridEngineSnapshot, commands: GridCommandBatch) => void;
+  parseNLQFallback?: AIQueryPluginOptions["parseNLQFallback"];
+};
+
+export type NLQFallbackContext = {
+  schema: GridSchemaColumn[];
+  previousCommands: GridCommandBatch;
 };
 
 const createId = (): string =>
@@ -69,11 +79,32 @@ const historyToConversation = (history: QueryHistoryItem[]): ConversationMessage
         role: "assistant",
         content: JSON.stringify({
           commands: item.commands,
-          chart: item.chart,
+          chartConfig: item.chartConfig,
         }),
       },
     ];
   });
+};
+
+const RETRY_INSTRUCTIONS = [
+  "RETRY MODE: previous response failed validation.",
+  "Return strict JSON only.",
+  "Allowed top-level keys for query responses: filters, groupBy, aggregate, sort, limit.",
+  "Allowed top-level keys for chart responses: chart, groupBy, metric.",
+  "When returning chart responses, return chart configuration only.",
+  "Do not return JSX, HTML, table definitions, column definitions, or extra keys.",
+].join("\n");
+
+const buildRetryRequest = (
+  request: AIQueryRequest,
+  errors: string[],
+): AIQueryRequest => {
+  const retryErrors = errors.map((error) => `- ${error}`).join("\n");
+  return {
+    ...request,
+    systemPrompt: `${request.systemPrompt}\n\n${RETRY_INSTRUCTIONS}`,
+    userPrompt: `${request.userPrompt}\n\nPrevious response validation errors:\n${retryErrors}\n\nReturn corrected JSON only.`,
+  };
 };
 
 export type AIQueryPlugin = {
@@ -94,6 +125,7 @@ export const createAIQueryPlugin = (
 ): AIQueryPlugin => {
   const manager = options.providerManager ?? createDefaultProviderManager();
   const history: QueryHistoryItem[] = [];
+  const queryHistory = createQueryHistory();
   const maxHistory = options.maxHistory ?? 12;
 
   const runPrompt = async (
@@ -103,25 +135,117 @@ export const createAIQueryPlugin = (
   ): Promise<AIQueryPluginResult> => {
     const selectedProvider = provider ?? manager.getActiveProvider();
     const shouldContinue = resolveContinuationFromScope(scope, prompt);
+    const historyScope = shouldContinue ? "continue" : "fresh";
+
+    if (shouldContinue && queryHistory.getQueryHistory().length === 0) {
+      const currentCommands = options.getCurrentCommands?.() ?? [];
+      if (currentCommands.length > 0) {
+        queryHistory.appendCommands(currentCommands, "fresh");
+      }
+    }
+
+    if (!shouldContinue) {
+      queryHistory.resetQueryHistory();
+    }
+
     const buildInput: BuildQueryRequestInput = {
       prompt,
       schema: options.schema,
       history: shouldContinue ? historyToConversation(history) : [],
     };
+    const previousCommands = shouldContinue ? queryHistory.getQueryHistory() : [];
+    const fallbackContext: NLQFallbackContext = {
+      schema: options.schema,
+      previousCommands,
+    };
+    const collectedErrors: string[] = [];
+    let rawResponse = "";
+    let commands: GridCommand[] = [];
+    let chartConfig: AIChartConfig | null = null;
 
     const request = buildAIQueryRequest(buildInput);
-    const rawResponse = await manager.complete(request, selectedProvider);
-    const translated = translateAIResponse(rawResponse, options.schema);
+    const runValidatedAttempt = async (
+      nextRequest: AIQueryRequest,
+    ): Promise<{
+      raw: string;
+      translatedCommands: GridCommand[];
+      chartConfig: AIChartConfig | null;
+      validationErrors: string[];
+    }> => {
+      const response = await manager.complete(nextRequest, selectedProvider);
+      // Deterministic AI pipeline: provider output -> validator -> translator -> commands.
+      const validated = validateAIResponse(response, options.schema);
+      return {
+        raw: response,
+        translatedCommands: translateAIResponse(validated, options.schema),
+        chartConfig: validated.chartConfig,
+        validationErrors: validated.errors,
+      };
+    };
 
-    const previousCommands = options.getCurrentCommands?.() ?? [];
-    const commands = shouldContinue
-      ? mergeFollowUpCommands(previousCommands, translated.commands)
-      : translated.commands;
+    try {
+      const firstAttempt = await runValidatedAttempt(request);
+      rawResponse = firstAttempt.raw;
+      chartConfig = firstAttempt.chartConfig;
 
-    options.executeCommands(commands, {
-      chart: translated.chart,
-      insightHint: translated.insightHint,
-    });
+      if (firstAttempt.validationErrors.length === 0) {
+        if (chartConfig && firstAttempt.translatedCommands.length === 0) {
+          commands = [];
+        } else {
+          commands = queryHistory.appendCommands(
+            firstAttempt.translatedCommands,
+            historyScope,
+          );
+        }
+      } else {
+        collectedErrors.push(
+          ...firstAttempt.validationErrors.map((error) => `AI attempt 1: ${error}`),
+        );
+
+        const retryRequest = buildRetryRequest(request, firstAttempt.validationErrors);
+        const retryAttempt = await runValidatedAttempt(retryRequest);
+        rawResponse = retryAttempt.raw;
+        chartConfig = retryAttempt.chartConfig;
+
+        if (retryAttempt.validationErrors.length === 0) {
+          if (chartConfig && retryAttempt.translatedCommands.length === 0) {
+            commands = [];
+          } else {
+            commands = queryHistory.appendCommands(
+              retryAttempt.translatedCommands,
+              historyScope,
+            );
+          }
+        } else {
+          collectedErrors.push(
+            ...retryAttempt.validationErrors.map((error) => `AI retry: ${error}`),
+          );
+        }
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "AI query failed.";
+      collectedErrors.push(`AI execution failed: ${message}`);
+    }
+
+    if (commands.length === 0 && !chartConfig && options.parseNLQFallback) {
+      try {
+        const fallbackCommands = options.parseNLQFallback(prompt, fallbackContext);
+        if (Array.isArray(fallbackCommands) && fallbackCommands.length > 0) {
+          commands = queryHistory.appendCommands(fallbackCommands, historyScope);
+          collectedErrors.push("Applied NLQ fallback after AI validation failure.");
+        } else {
+          collectedErrors.push("NLQ fallback produced no commands.");
+        }
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "NLQ fallback execution failed.";
+        collectedErrors.push(`NLQ fallback failed: ${message}`);
+      }
+    }
+
+    if (commands.length > 0) {
+      options.executeCommands(commands);
+    }
 
     const historyItem: QueryHistoryItem = {
       id: createId(),
@@ -130,9 +254,9 @@ export const createAIQueryPlugin = (
       scope,
       rawResponse,
       commands,
-      chart: translated.chart,
+      chartConfig,
       timestamp: new Date().toISOString(),
-      errors: translated.errors,
+      errors: collectedErrors,
     };
 
     history.push(historyItem);
@@ -142,9 +266,8 @@ export const createAIQueryPlugin = (
 
     return {
       commands,
-      chart: translated.chart,
-      insightHint: translated.insightHint,
-      errors: translated.errors,
+      chartConfig,
+      errors: collectedErrors,
       historyItem,
     };
   };
@@ -159,6 +282,7 @@ export const createAIQueryPlugin = (
     getHistory: () => [...history],
     clearHistory: () => {
       history.splice(0, history.length);
+      queryHistory.resetQueryHistory();
     },
   };
 };
@@ -166,19 +290,26 @@ export const createAIQueryPlugin = (
 export const aiQueryPlugin = (
   options: AIQueryGridPluginOptions = {},
 ): GridPlugin => {
-  return {
+  const plugin: GridPlugin = {
     name: "aiQueryPlugin",
-    install: (grid) => {
+    install: (grid: GridInstance): void => {
       const api = createAIQueryPlugin({
         schema: options.schema ?? grid.getSchema(),
         providerManager: options.providerManager,
         maxHistory: options.maxHistory,
-        executeCommands: (commands, context) => {
-          if (options.onExecute) {
-            options.onExecute(commands, context);
-            return;
-          }
-          grid.execute(commands, "replace");
+        parseNLQFallback: options.parseNLQFallback ?? ((prompt, context) => {
+          const nlq = grid.getFeature<NLQPlugin>("nlqPlugin");
+          if (!nlq) return [];
+          const parsed = nlq.parse(prompt, {
+            schema: context.schema,
+            previousCommands: context.previousCommands,
+          });
+          return parsed.commands;
+        }),
+        executeCommands: (commands) => {
+          // Engine execution path flows through `commandExecutor`.
+          const snapshot = grid.execute(commands, "replace");
+          options.onExecute?.(snapshot, commands);
         },
         getCurrentCommands: () => grid.getCommands(),
       });
@@ -186,4 +317,6 @@ export const aiQueryPlugin = (
       grid.setFeature<AIQueryPlugin>("aiQueryPlugin", api);
     },
   };
+
+  return plugin;
 };

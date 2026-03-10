@@ -201,7 +201,9 @@ export const demoPromptSets = {
   chartIdeas: [
     "Show revenue by country as a bar chart",
     "Revenue by quarter as a line chart",
+    "Revenue trend graph by quarter",
     "Profit by channel as a pie chart",
+    "Orders by segment as a scatter chart",
     "Orders by quarter as an area chart",
   ],
 };

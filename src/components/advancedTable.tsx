@@ -60,13 +60,7 @@ import { useRulesPlugin } from "../plugins/rulesPlugin";
 import { useAuditPlugin } from "../plugins/auditPlugin";
 import { useWorkflowPlugin } from "../plugins/workflowPlugin";
 import { FEATURE_PLUGIN_PRIORITY } from "../features/priorities";
-import type {
-  AIAggregateAction,
-  AIFilterAction,
-  AIGroupAction,
-  AILimitAction,
-  AISortAction,
-} from "../types/nlq";
+import type { GridCommand } from "../grid/gridCommands";
 
 export type Column<T> = {
   key: keyof T | string;
@@ -81,6 +75,12 @@ export type Column<T> = {
   align?: "left" | "center" | "right";
   render?: (value: unknown, row: T) => React.ReactNode;
 };
+
+type AIFilterAction = Extract<GridCommand, { type: "filter" }>;
+type AISortAction = Extract<GridCommand, { type: "sort" }>;
+type AIGroupAction = Extract<GridCommand, { type: "group" }>;
+type AILimitAction = Extract<GridCommand, { type: "limit" }>;
+type AIAggregateAction = Extract<GridCommand, { type: "aggregate" }>;
 
 export type RGGridHandle = {
   getAuditLogs?: () => AuditLog[];
@@ -111,7 +111,7 @@ export type AdvancedTableProps<T> = {
   maxBodyHeight?: number | string;
   pagination?: boolean;
   /** Show or hide the built-in global search input. Defaults to true.
-   *  Set to false when another plugin (for example aiPromptPlugin) owns the query UX. */
+   *  Set to false when another plugin owns the query UX. */
   showSearchInput?: boolean;
   searchRightSideElement?: ReactElement;
   loading?: boolean;
@@ -214,8 +214,7 @@ const readAggregateValue = (
 ): number => {
   if (fn === "sum") return bucket.sum;
   if (fn === "avg") return bucket.count > 0 ? bucket.sum / bucket.count : 0;
-  if (fn === "min") return bucket.min;
-  return bucket.max;
+  return bucket.count;
 };
 
 const formatAggregateValue = (value: unknown): string | null => {
@@ -403,8 +402,11 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
   // Framework-agnostic readiness flag — resolves after first client paint
   const [isRouterReady, setIsRouterReady] = useState(false);
-  const safeColumns = Array.isArray(columns) ? columns : [];
-  const safeData = Array.isArray(data) ? data : [];
+  const safeColumns = useMemo(
+    () => (Array.isArray(columns) ? columns : []),
+    [columns],
+  );
+  const safeData = useMemo(() => (Array.isArray(data) ? data : []), [data]);
   const [tableData, setTableData] = useState<T[]>(safeData);
   const tableDataRef = useRef<T[]>(safeData);
   const resolvedMaxBodyHeight =
@@ -630,7 +632,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [isRouterReady]);
+  }, [currentPage, isRouterReady, rowsPerPage]);
 
   // Update URL when page or pageSize changes (only for user actions)
   useEffect(() => {
@@ -750,20 +752,12 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   }, []);
 
   const setPromptGroupAction = useCallback((action: AIGroupAction) => {
-    const nextColumns = action.columns
-      .map((column) => column.trim())
-      .filter(Boolean);
-    if (nextColumns.length === 0) return;
+    const nextColumn = action.column.trim();
+    if (!nextColumn) return;
 
-    setPromptGroupColumns(() => {
-      const seen = new Set<string>();
-      const merged: string[] = [];
-      nextColumns.forEach((column) => {
-        if (seen.has(column)) return;
-        seen.add(column);
-        merged.push(column);
-      });
-      return merged;
+    setPromptGroupColumns((prev) => {
+      if (prev.includes(nextColumn)) return prev;
+      return [...prev, nextColumn];
     });
     isUserAction.current = true;
     setCurrentPage(1);
@@ -783,14 +777,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       type: "aggregate",
       column: normalizedColumn,
       fn: action.fn,
-      groupBy: action.groupBy?.trim() || undefined,
     });
-    if (action.groupBy?.trim()) {
-      setPromptGroupColumns((prev) => {
-        if (prev.includes(action.groupBy!.trim())) return prev;
-        return [...prev, action.groupBy!.trim()];
-      });
-    }
     isUserAction.current = true;
     setCurrentPage(1);
   }, []);
@@ -801,18 +788,15 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       promptGroupColumns.length > 0 ||
       promptFilters.length > 0 ||
       Boolean(promptAggregateAction) ||
-      Boolean(promptLimitAction?.count) ||
+      Boolean(promptLimitAction?.value) ||
       Boolean(promptSortConfig?.key);
 
     if (promptGroupColumns.length > 0) {
       items.push(`Grouped: ${promptGroupColumns.join(" → ")}`);
     }
     if (promptAggregateAction) {
-      const suffix = promptAggregateAction.groupBy
-        ? ` by ${promptAggregateAction.groupBy}`
-        : "";
       items.push(
-        `Aggregate: ${promptAggregateAction.fn}(${promptAggregateAction.column})${suffix}`,
+        `Aggregate: ${promptAggregateAction.fn}(${promptAggregateAction.column})`,
       );
     }
     if (promptSortConfig?.key) {
@@ -823,8 +807,8 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     if (promptFilters.length > 0) {
       items.push(`Prompt filters: ${promptFilters.length}`);
     }
-    if (promptLimitAction?.count) {
-      items.push(`Top ${promptLimitAction.count}`);
+    if (promptLimitAction?.value) {
+      items.push(`Top ${promptLimitAction.value}`);
     }
     return items;
   }, [
@@ -964,13 +948,9 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     const groupedRows: Array<Record<string, unknown>> = [];
     const groupIdByPath = new Map<string, string>();
     const aggregateBuckets = new Map<string, AggregateBucket>();
-    const targetAggregateGroupColumn =
-      aggregateAction?.groupBy &&
-      effectivePromptGroupColumns.includes(aggregateAction.groupBy)
-        ? aggregateAction.groupBy
-        : aggregateAction
-          ? effectivePromptGroupColumns[effectivePromptGroupColumns.length - 1]
-          : null;
+    const targetAggregateGroupColumn = aggregateAction
+      ? effectivePromptGroupColumns[effectivePromptGroupColumns.length - 1]
+      : null;
 
     tableData.forEach((row, index) => {
       let parentId: string | undefined;
@@ -1197,7 +1177,6 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       aiHierarchyEnabled,
       effectivePromptGroupColumns,
       firstGroupedDisplayColumnKey,
-      getValue,
       promptAggregateAction,
     ],
   );
@@ -1206,12 +1185,12 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       name: "aiLimit",
       priority: FEATURE_PLUGIN_PRIORITY.aiLimit,
       transformRows: (rows) => {
-        const limit = promptLimitAction?.count ?? null;
+        const limit = promptLimitAction?.value ?? null;
         if (!limit || limit < 1) return rows;
         return rows.slice(0, limit);
       },
       getPublicApi: () => ({
-        getLimit: () => promptLimitAction?.count ?? null,
+        getLimit: () => promptLimitAction?.value ?? null,
       }),
     }),
     [promptLimitAction],
@@ -1339,7 +1318,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
       return { previousRow, nextRow };
     },
-    [getValue, onDataChangeHandlers, resolveRowId],
+    [onDataChangeHandlers, resolveRowId],
   );
 
   const gridApi = useMemo<GridApi<T>>(
@@ -1355,7 +1334,6 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       setAggregate: setPromptAggregateAction,
     }),
     [
-      getValue,
       resetPromptActions,
       resolveRowId,
       setPromptAggregateAction,

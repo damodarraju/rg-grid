@@ -1,27 +1,64 @@
-import type { GridCommand } from "../grid/gridCommands";
 import {
-  validateAIResponse,
-  type SupportedChartType,
-  type ValidatedAIResponse,
-} from "./responseValidator";
-import type { GridSchemaColumn } from "../grid/columnManager";
+  resolveSchemaColumn,
+  type GridSchemaColumn,
+} from "../grid/columnManager";
+import type { GridCommand } from "../grid/gridCommands";
+import type { ValidatedAIResponse } from "./responseValidator";
 
-export type ChartIntent = {
-  chart: SupportedChartType;
-  groupBy?: string;
-  metric?: string;
+export type TranslatedAIQuery = GridCommand[];
+
+const resolveKnownColumn = (
+  rawColumn: string,
+  schema: GridSchemaColumn[],
+): string | null => {
+  return resolveSchemaColumn(rawColumn, schema);
 };
 
-export type TranslatedAIQuery = {
-  commands: GridCommand[];
-  chart: ChartIntent | null;
-  insightHint: string | null;
-  errors: string[];
+const sanitizeCommand = (
+  command: GridCommand,
+  schema: GridSchemaColumn[],
+): GridCommand | null => {
+  if (command.type === "limit") {
+    return Number.isFinite(command.value) && command.value > 0
+      ? { ...command, value: Math.floor(command.value) }
+      : null;
+  }
+
+  const resolvedColumn = resolveKnownColumn(command.column, schema);
+  if (!resolvedColumn) return null;
+
+  if (command.type === "sort") {
+    if (command.direction !== "asc" && command.direction !== "desc") return null;
+    return {
+      ...command,
+      column: resolvedColumn,
+    };
+  }
+
+  if (command.type === "aggregate") {
+    if (command.fn !== "sum" && command.fn !== "avg" && command.fn !== "count") {
+      return null;
+    }
+    return {
+      ...command,
+      column: resolvedColumn,
+    };
+  }
+
+  return {
+    ...command,
+    column: resolvedColumn,
+  };
 };
 
 export const toGridCommands = (
   response: ValidatedAIResponse,
+  schema: GridSchemaColumn[],
 ): GridCommand[] => {
+  if (response.chartConfig) {
+    return [];
+  }
+
   const commands: GridCommand[] = [];
 
   response.filters.forEach((filter) => {
@@ -63,29 +100,14 @@ export const toGridCommands = (
     });
   }
 
-  return commands;
+  return commands
+    .map((command) => sanitizeCommand(command, schema))
+    .filter((command): command is GridCommand => Boolean(command));
 };
 
 export const translateAIResponse = (
-  raw: unknown,
+  validated: ValidatedAIResponse,
   schema: GridSchemaColumn[],
 ): TranslatedAIQuery => {
-  const validated = validateAIResponse(raw, schema);
-
-  const chart: ChartIntent | null = validated.chart
-    ? {
-        chart: validated.chart,
-        groupBy: validated.groupBy ?? undefined,
-        metric: validated.aggregate
-          ? `${validated.aggregate.fn}(${validated.aggregate.column})`
-          : undefined,
-      }
-    : null;
-
-  return {
-    commands: toGridCommands(validated),
-    chart,
-    insightHint: validated.insightHint,
-    errors: validated.errors,
-  };
+  return toGridCommands(validated, schema);
 };

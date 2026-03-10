@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import AdvancedTable from "@/components/advancedTable";
-import { aiPromptPlugin } from "@/plugins/aiPromptPlugin";
+import { legacyPromptFeature } from "@/plugins/legacyPromptFeature";
 import {
   createCustomerDataset,
   customerColumns,
@@ -233,9 +233,9 @@ export default function AIPromptDemoPage() {
     [activeProvider],
   );
 
-  const promptPlugin = useMemo(
+  const legacyQueryFeature = useMemo(
     () =>
-      aiPromptPlugin<CustomerRow>({
+      legacyPromptFeature<CustomerRow>({
         provider: engineMode === "ai" ? aiProvider : undefined,
       }),
     [aiProvider, engineMode],
@@ -328,9 +328,9 @@ export default function AIPromptDemoPage() {
         ) : null}
 
         <p className="mt-3 text-xs text-grey-300">
-          Try: "Show top customers by revenue", "Customers from Germany",
-          "Revenue &gt; 10000", "Group by country then customer", "Total revenue by
-          country".
+          Try: Show top customers by revenue, Customers from Germany,
+          Revenue &gt; 10000, Group by country then customer, Total revenue by
+          country.
         </p>
 
         <div className="mt-6">
@@ -338,7 +338,7 @@ export default function AIPromptDemoPage() {
             key={`ai-prompt-demo-${engineMode}-${activeProvider}`}
             data={customers}
             columns={customerColumns}
-            plugins={[promptPlugin]}
+            plugins={[legacyQueryFeature]}
             defaultPageSize={25}
             pagination
             sortable

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { AIProviderName } from "../ai/providerManager";
 
 export type QueryMode = "nlq" | "ai";
@@ -16,6 +16,7 @@ export type QueryHistoryEntry = {
 export type AiQueryInputProps = {
   loading?: boolean;
   defaultMode?: QueryMode;
+  availableModes?: QueryMode[];
   defaultScope?: PromptScope;
   provider?: AIProviderName;
   providers?: AIProviderName[];
@@ -45,6 +46,7 @@ const DEFAULT_PROVIDERS: AIProviderName[] = [
 export const AiQueryInput: React.FC<AiQueryInputProps> = ({
   loading = false,
   defaultMode = "nlq",
+  availableModes = ["nlq", "ai"],
   defaultScope = "auto",
   provider = "openai",
   providers = DEFAULT_PROVIDERS,
@@ -54,14 +56,29 @@ export const AiQueryInput: React.FC<AiQueryInputProps> = ({
   onSubmit,
   onSettingsChange,
 }) => {
+  const resolvedModes = useMemo<QueryMode[]>(() => {
+    const fallback: QueryMode[] = ["nlq", "ai"];
+    const source = availableModes.length > 0 ? availableModes : fallback;
+    const deduped = Array.from(new Set(source));
+    const valid = deduped.filter(
+      (mode): mode is QueryMode => mode === "nlq" || mode === "ai",
+    );
+    return valid.length > 0 ? valid : fallback;
+  }, [availableModes]);
+
+  const resolveMode = useCallback((preferred: QueryMode): QueryMode => {
+    if (resolvedModes.includes(preferred)) return preferred;
+    return resolvedModes[0];
+  }, [resolvedModes]);
+
   const [prompt, setPrompt] = useState("");
-  const [mode, setMode] = useState<QueryMode>(defaultMode);
+  const [mode, setMode] = useState<QueryMode>(resolveMode(defaultMode));
   const [scope, setScope] = useState<PromptScope>(defaultScope);
   const [activeProvider, setActiveProvider] = useState<AIProviderName>(provider);
 
   useEffect(() => {
-    setMode(defaultMode);
-  }, [defaultMode]);
+    setMode(resolveMode(defaultMode));
+  }, [defaultMode, resolveMode]);
 
   useEffect(() => {
     setScope(defaultScope);
@@ -80,6 +97,8 @@ export const AiQueryInput: React.FC<AiQueryInputProps> = ({
   }, [activeProvider, mode, onSettingsChange, scope]);
 
   const canSubmit = prompt.trim().length > 0 && !loading;
+  const canChooseMode = resolvedModes.length > 1;
+  const aiModeEnabled = resolvedModes.includes("ai");
 
   const recentPrompts = useMemo(() => history.slice(-4).reverse(), [history]);
 
@@ -105,16 +124,21 @@ export const AiQueryInput: React.FC<AiQueryInputProps> = ({
           <select
             value={mode}
             onChange={(event) => setMode(event.target.value as QueryMode)}
-            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+            disabled={!canChooseMode}
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:cursor-not-allowed disabled:bg-slate-100"
           >
-            <option value="nlq">NLQ (deterministic)</option>
-            <option value="ai">AI Query Engine</option>
+            {resolvedModes.includes("nlq") ? (
+              <option value="nlq">NLQ (deterministic)</option>
+            ) : null}
+            {resolvedModes.includes("ai") ? (
+              <option value="ai">AI Query Engine</option>
+            ) : null}
           </select>
 
           <select
             value={activeProvider}
             onChange={(event) => setActiveProvider(event.target.value as AIProviderName)}
-            disabled={mode === "nlq"}
+            disabled={mode === "nlq" || !aiModeEnabled}
             className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:cursor-not-allowed disabled:bg-slate-100"
           >
             {providers.map((item) => (

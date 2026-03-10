@@ -475,7 +475,7 @@ export const useTreeModel = <T,>({
       parentByIdRef.current = built.parentById;
       return built.flattenedRows;
     },
-    [config, isTreeEnabled, version],
+    [config, isTreeEnabled],
   );
 
   const loadChildren = useCallback(
@@ -578,10 +578,11 @@ export const useTreeModel = <T,>({
     refreshModel();
   }, [isTreeEnabled, refreshModel]);
 
-  const flattenedRows = useMemo(
-    () => transformRows(rows),
-    [rows, transformRows, version],
-  );
+  const flattenedRows = useMemo(() => {
+    // Version bumps are used to recompute flattened rows when expansion state changes.
+    void version;
+    return transformRows(rows);
+  }, [rows, transformRows, version]);
 
   return useMemo(
     () => ({

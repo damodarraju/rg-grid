@@ -32,14 +32,12 @@ import {
 import type { GridCommand } from "../grid/gridCommands";
 import { evaluateFilter } from "../grid/rowModel";
 import {
-  aiQueryPlugin,
   type AIQueryPlugin,
-  type AIQueryGridPluginOptions,
   type AIQueryPluginResult,
 } from "../plugins/aiQueryPlugin";
-import { chartPlugin, type ChartIntent, type ChartPlugin } from "../plugins/chartPlugin";
-import { insightsPlugin, type InsightsPlugin } from "../plugins/insightsPlugin";
-import type { AIProviderName } from "../ai/providerManager";
+import { type ChartPlugin } from "../plugins/chartPlugin";
+import { type InsightsPlugin } from "../plugins/insightsPlugin";
+import type { AIProviderName, ProviderManager } from "../ai/providerManager";
 import { resolveContinuationFromScope } from "../ai/queryScope";
 import type { ChartConfig, ChartType } from "../charts/chartGenerator";
 import type { InsightReport } from "../insights/insightEngine";
@@ -52,11 +50,16 @@ import type { TreeConfig } from "../features/tree/types";
 import {
   createGridInstance,
   type GridInstance,
+  type GridPlugin,
 } from "../grid/pluginSystem";
-import { nlqPlugin, type NLQPlugin } from "../plugins/nlqPlugin";
-import { ruleEnginePlugin } from "../plugins/ruleEnginePlugin";
+import { type NLQPlugin } from "../plugins/nlqPlugin";
+import {
+  analyticsSuite,
+  resolveAnalyticsFeatureToggles,
+  type AnalyticsFeatureToggles,
+} from "../plugins/analyticsSuite";
 
-export type RGGridProps = {
+export type RGGridAnalyticsProps = {
   data: GridRow[];
   columns?: GridColumnDefinition[];
   title?: string;
@@ -69,6 +72,10 @@ export type RGGridProps = {
   useGroupTree?: boolean;
   defaultProvider?: AIProviderName;
   promptSuggestions?: string[];
+  analyticsFeatures?: AnalyticsFeatureToggles;
+  analyticsPlugins?: GridPlugin[];
+  aiProviderManager?: ProviderManager;
+  aiMaxHistory?: number;
   enginePlugins?: GridEnginePlugin[];
   onSnapshotChange?: (snapshot: GridEngineSnapshot) => void;
   onQueryHistoryChange?: (history: QueryHistoryEntry[]) => void;
@@ -76,7 +83,7 @@ export type RGGridProps = {
   onInsightsChange?: (insights: InsightReport | null) => void;
 };
 
-export type RGGridApi = {
+export type RGGridAnalyticsApi = {
   sort: (column: string, direction: "asc" | "desc") => void;
   filter: (column: string, operator: string, value: unknown) => void;
   groupBy: (column: string) => void;
@@ -103,7 +110,7 @@ export type RGGridApi = {
   getSnapshot: () => GridEngineSnapshot;
 };
 
-type RGGridStoreState = {
+type RGGridAnalyticsStoreState = {
   loading: boolean;
   error: string | null;
   queryHistory: QueryHistoryEntry[];
@@ -118,8 +125,8 @@ type RGGridStoreState = {
   reset: () => void;
 };
 
-const createRGGridStore = (): StoreApi<RGGridStoreState> => {
-  return createStore<RGGridStoreState>((set) => ({
+const createRGGridAnalyticsStore = (): StoreApi<RGGridAnalyticsStoreState> => {
+  return createStore<RGGridAnalyticsStoreState>((set) => ({
     loading: false,
     error: null,
     queryHistory: [],
@@ -149,11 +156,33 @@ const createHistoryId = (): string =>
   `history_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
 
 const EMPTY_ENGINE_PLUGINS: GridEnginePlugin[] = [];
+const EMPTY_ANALYTICS_PLUGINS: GridPlugin[] = [];
 
 type QuerySettings = {
   mode: QueryMode;
   scope: PromptScope;
   provider: AIProviderName;
+};
+
+type ChartSelection = "auto" | ChartType;
+
+const getAvailableQueryModes = (
+  features: AnalyticsFeatureToggles,
+): QueryMode[] => {
+  const modes: QueryMode[] = [];
+  if (features.nlq) modes.push("nlq");
+  if (features.aiQuery) modes.push("ai");
+  return modes;
+};
+
+const resolveRequestedQueryMode = (
+  requested: QueryMode,
+  features: AnalyticsFeatureToggles,
+): QueryMode | null => {
+  const availableModes = getAvailableQueryModes(features);
+  if (availableModes.length === 0) return null;
+  if (availableModes.includes(requested)) return requested;
+  return availableModes[0];
 };
 
 const mergeSuggestions = (
@@ -277,7 +306,27 @@ const getRowId = (row: GridRow, index: number): string | number => {
   return `row_${index}`;
 };
 
-export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
+const getFilteredRowsFromSnapshot = (engineSnapshot: GridEngineSnapshot): GridRow[] => {
+  const filterCommands = engineSnapshot.commands.filter(
+    (command): command is Extract<GridCommand, { type: "filter" }> =>
+      command.type === "filter",
+  );
+
+  if (filterCommands.length === 0) {
+    return engineSnapshot.rawRows;
+  }
+
+  return engineSnapshot.rawRows.filter((row) =>
+    filterCommands.every((command) =>
+      evaluateFilter(row, command.column, command.operator, command.value),
+    ),
+  );
+};
+
+export const RGGridAnalytics = forwardRef<
+  RGGridAnalyticsApi,
+  RGGridAnalyticsProps
+>(function RGGridAnalytics(
   {
     data,
     columns,
@@ -291,6 +340,10 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     useGroupTree = true,
     defaultProvider = "openai",
     promptSuggestions = [],
+    analyticsFeatures,
+    analyticsPlugins = EMPTY_ANALYTICS_PLUGINS,
+    aiProviderManager,
+    aiMaxHistory,
     enginePlugins = EMPTY_ENGINE_PLUGINS,
     onSnapshotChange,
     onQueryHistoryChange,
@@ -322,9 +375,9 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     gridInstanceRef.current = createGridInstance(engineRef.current);
   }
 
-  const storeRef = useRef<StoreApi<RGGridStoreState> | null>(null);
+  const storeRef = useRef<StoreApi<RGGridAnalyticsStoreState> | null>(null);
   if (!storeRef.current) {
-    storeRef.current = createRGGridStore();
+    storeRef.current = createRGGridAnalyticsStore();
   }
   const gridStore = storeRef.current;
 
@@ -339,22 +392,39 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
         .join("|"),
     [snapshot.schema],
   );
-  const stableSchema = useMemo(() => snapshot.schema, [schemaSignature]);
+  const stableSchemaRef = useRef(snapshot.schema);
+  const resolvedAnalyticsFeatures = useMemo(
+    () => resolveAnalyticsFeatureToggles(analyticsFeatures),
+    [analyticsFeatures],
+  );
+  const availableQueryModes = useMemo<QueryMode[]>(() => {
+    const modes: QueryMode[] = [];
+    if (resolvedAnalyticsFeatures.nlq) modes.push("nlq");
+    if (resolvedAnalyticsFeatures.aiQuery) modes.push("ai");
+    return modes;
+  }, [resolvedAnalyticsFeatures.aiQuery, resolvedAnalyticsFeatures.nlq]);
+  const defaultResolvedMode =
+    resolveRequestedQueryMode(defaultQueryMode, resolvedAnalyticsFeatures) ?? "nlq";
+  const queryInputEnabled = showQueryInput && availableQueryModes.length > 0;
+  const chartsEnabled = showCharts && resolvedAnalyticsFeatures.charts;
+  const insightsEnabled = showInsights && resolvedAnalyticsFeatures.insights;
+  const explainDatasetEnabled = resolvedAnalyticsFeatures.explainDataset;
+  const suggestionsEnabled = resolvedAnalyticsFeatures.suggestions;
 
   const nlqPluginRef = useRef<NLQPlugin | null>(null);
   const chartPluginRef = useRef<ChartPlugin | null>(null);
   const insightsPluginRef = useRef<InsightsPlugin | null>(null);
   const aiPluginRef = useRef<AIQueryPlugin | null>(null);
-  const latestChartIntentRef = useRef<ChartIntent | null>(null);
   const [chartVisible, setChartVisible] = useState(false);
   const [insightsVisible, setInsightsVisible] = useState(false);
+  const [chartSelection, setChartSelection] = useState<ChartSelection>("auto");
   const [datasetExplanation, setDatasetExplanation] = useState<DatasetExplanation | null>(null);
   const [datasetExplainVisible, setDatasetExplainVisible] = useState(false);
   const [datasetExplainLoading, setDatasetExplainLoading] = useState(false);
   const [generatedSuggestions, setGeneratedSuggestions] = useState<string[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [querySettings, setQuerySettings] = useState<QuerySettings>({
-    mode: defaultQueryMode,
+    mode: defaultResolvedMode,
     scope: defaultPromptScope,
     provider: defaultProvider,
   });
@@ -383,14 +453,10 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
   const executeCommands = useCallback(
     (
       nextCommands: GridCommand[],
-      chartIntent?: ChartIntent | null,
       mode: "replace" | "append" = "replace",
     ) => {
       const grid = gridInstanceRef.current;
       if (!grid) return;
-      if (chartIntent !== undefined) {
-        latestChartIntentRef.current = chartIntent;
-      }
       const next = grid.execute(nextCommands, mode);
       syncDerivedState(next);
     },
@@ -413,7 +479,6 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     if (!engine) return;
 
     const next = engine.setColumns(baseColumns);
-    latestChartIntentRef.current = null;
     syncDerivedState(next);
   }, [baseColumns, syncDerivedState]);
 
@@ -422,38 +487,40 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     if (!engine) return;
 
     const next = engine.setRows(data);
-    latestChartIntentRef.current = null;
     syncDerivedState(next);
   }, [data, syncDerivedState]);
 
   useEffect(() => {
-    const currentSchema = stableSchema;
+    stableSchemaRef.current = snapshot.schema;
+  }, [schemaSignature, snapshot.schema]);
+
+  useEffect(() => {
+    const currentSchema = stableSchemaRef.current;
     const grid = gridInstanceRef.current;
     if (!grid) return;
 
     grid.resetPlugins();
-    grid.use(ruleEnginePlugin());
-    grid.use(nlqPlugin());
+    // Analytics layer auto-installs nlq/aiQuery/insights/chart via analyticsSuite.
     grid.use(
-      chartPlugin({
+      analyticsSuite({
         schema: currentSchema,
-        onChart: onChartChange,
+        features: resolvedAnalyticsFeatures,
+        aiQuery: {
+          providerManager: aiProviderManager,
+          maxHistory: aiMaxHistory,
+          onExecute: (nextSnapshot) => {
+            syncDerivedState(nextSnapshot);
+          },
+        },
+        chart: {
+          onChart: onChartChange,
+        },
+        insights: {
+          onInsights: onInsightsChange,
+        },
+        extraPlugins: analyticsPlugins,
       }),
     );
-    grid.use(
-      insightsPlugin({
-        schema: currentSchema,
-        onInsights: onInsightsChange,
-      }),
-    );
-
-    const aiOptions: AIQueryGridPluginOptions = {
-      schema: currentSchema,
-      onExecute: (nextCommands, context) => {
-        executeCommands(nextCommands, context?.chart ?? null);
-      },
-    };
-    grid.use(aiQueryPlugin(aiOptions));
 
     chartPluginRef.current = grid.getFeature<ChartPlugin>("chartPlugin") ?? null;
     insightsPluginRef.current = grid.getFeature<InsightsPlugin>("insightsPlugin") ?? null;
@@ -468,13 +535,15 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       syncDerivedState(currentSnapshot);
     }
   }, [
-    executeCommands,
+    aiMaxHistory,
+    aiProviderManager,
+    analyticsPlugins,
     gridStore,
     onChartChange,
     onInsightsChange,
     onQueryHistoryChange,
+    resolvedAnalyticsFeatures,
     schemaSignature,
-    stableSchema,
     syncDerivedState,
   ]);
 
@@ -484,11 +553,16 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
 
   useEffect(() => {
     setQuerySettings({
-      mode: defaultQueryMode,
+      mode: resolveRequestedQueryMode(defaultQueryMode, resolvedAnalyticsFeatures) ?? "nlq",
       scope: defaultPromptScope,
       provider: defaultProvider,
     });
-  }, [defaultProvider, defaultPromptScope, defaultQueryMode]);
+  }, [
+    defaultProvider,
+    defaultPromptScope,
+    defaultQueryMode,
+    resolvedAnalyticsFeatures,
+  ]);
 
   const runNLQ = useCallback(
     (prompt: string, scope: PromptScope = "auto"): GridCommand[] => {
@@ -497,15 +571,15 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       if (!nlq) return [];
 
       const parsed = nlq.parse(prompt, {
-        schema: stableSchema,
+        schema: stableSchemaRef.current,
         previousCommands: shouldContinue ? snapshot.commands : [],
       });
       if (parsed.commands.length > 0) {
-        executeCommands(parsed.commands, null);
+        executeCommands(parsed.commands);
       }
       return parsed.commands;
     },
-    [executeCommands, snapshot.commands, stableSchema],
+    [executeCommands, snapshot.commands],
   );
 
   const runAIQueryDetailed = useCallback(
@@ -550,14 +624,22 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       const store = gridStore.getState();
       store.setLoading(true);
       store.setError(null);
-      setQuerySettings({ mode, scope, provider });
+      const resolvedMode = resolveRequestedQueryMode(mode, resolvedAnalyticsFeatures);
+      if (!resolvedMode) {
+        store.setError(
+          "No query mode is enabled. Enable NLQ and/or AI Query in analyticsFeatures.",
+        );
+        store.setLoading(false);
+        return;
+      }
+      setQuerySettings({ mode: resolvedMode, scope, provider });
 
-      if (mode === "ai") {
+      if (resolvedMode === "ai") {
         aiPluginRef.current?.setProvider(provider);
       }
 
       try {
-        if (mode === "nlq") {
+        if (resolvedMode === "nlq") {
           const commands = runNLQ(prompt, scope);
           if (commands.length === 0) {
             store.setError(
@@ -566,25 +648,48 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
             return;
           }
         } else {
+          const canFallbackToNLQ = resolvedAnalyticsFeatures.nlq;
           try {
             const result = await runAIQueryDetailed(prompt, provider, scope);
             const commands = result.commands;
-            if (commands.length === 0) {
+            const hasChartConfig = Boolean(result.chartConfig);
+
+            if (commands.length === 0 && !hasChartConfig) {
+              if (!canFallbackToNLQ) {
+                throw new Error(
+                  "AI returned no executable commands or chart config.",
+                );
+              }
               const fallbackCommands = runNLQ(prompt, scope);
               if (fallbackCommands.length === 0) {
                 throw new Error(
-                  "AI returned no executable commands, and NLQ fallback also failed.",
+                  "AI returned no executable commands or chart config, and NLQ fallback also failed.",
                 );
               }
-              store.setError(
-                "AI returned no commands. Applied deterministic NLQ fallback.",
-              );
-            } else if (result.errors.length > 0) {
+              store.setError("AI returned no commands. Applied deterministic NLQ fallback.");
+            } else if (hasChartConfig && chartsEnabled) {
+              const chartPluginApi = chartPluginRef.current;
+              const latestSnapshot = engineRef.current?.getSnapshot();
+              if (chartPluginApi && latestSnapshot) {
+                const chartRows = getFilteredRowsFromSnapshot(latestSnapshot);
+                const nextChart = chartPluginApi.createFromConfig(
+                  chartRows,
+                  result.chartConfig!,
+                );
+                store.setChart(nextChart);
+                setChartVisible(Boolean(nextChart));
+              }
+            }
+
+            if (result.errors.length > 0) {
               store.setError(
                 `AI response warnings: ${result.errors.slice(0, 2).join(" ")}`,
               );
             }
           } catch (aiError) {
+            if (!canFallbackToNLQ) {
+              throw aiError;
+            }
             const fallbackCommands = runNLQ(prompt, scope);
             if (fallbackCommands.length > 0) {
               const message =
@@ -599,7 +704,7 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
         store.addHistory({
           id: createHistoryId(),
           prompt,
-          mode,
+          mode: resolvedMode,
           scope,
           provider,
           timestamp: new Date().toISOString(),
@@ -613,7 +718,14 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
         store.setLoading(false);
       }
     },
-    [gridStore, onQueryHistoryChange, runAIQueryDetailed, runNLQ],
+    [
+      gridStore,
+      onQueryHistoryChange,
+      resolvedAnalyticsFeatures,
+      runAIQueryDetailed,
+      runNLQ,
+      chartsEnabled,
+    ],
   );
 
   const activeGroupColumn = useMemo(() => {
@@ -741,34 +853,34 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
   }, [filteredRawRows, gridStore]);
 
   const runChartManually = useCallback(
-    (preferredType: ChartType = "bar"): ChartConfig | null => {
+    (preferredType: ChartSelection = "auto"): ChartConfig | null => {
       const chartPluginApi = chartPluginRef.current;
       if (!chartPluginApi) {
         return null;
       }
-      const intent = latestChartIntentRef.current;
-      const nextChart = intent
-        ? chartPluginApi.createFromIntent(snapshot.rawRows, intent)
-        : chartPluginApi.createFromCommands(
-            snapshot.rawRows,
-            snapshot.commands,
-            preferredType,
-          );
+      const nextChart = chartPluginApi.createFromCommands(
+        filteredRawRows,
+        snapshot.commands,
+        preferredType === "auto" ? "bar" : preferredType,
+      );
       const store = gridStore.getState();
       store.setChart(nextChart);
       setChartVisible(true);
       return nextChart;
     },
-    [gridStore, snapshot.commands, snapshot.rawRows],
+    [filteredRawRows, gridStore, snapshot.commands],
   );
 
   const runExplainDatasetManually = useCallback(async (): Promise<DatasetExplanation | null> => {
+    if (!explainDatasetEnabled) {
+      return null;
+    }
     const store = gridStore.getState();
     setDatasetExplainLoading(true);
     store.setError(null);
 
     try {
-      const explanation = await explainDatasetWithAI(filteredRawRows, stableSchema, {
+      const explanation = await explainDatasetWithAI(filteredRawRows, stableSchemaRef.current, {
         provider: querySettings.provider,
       });
       setDatasetExplanation(explanation);
@@ -782,15 +894,21 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     } finally {
       setDatasetExplainLoading(false);
     }
-  }, [filteredRawRows, gridStore, querySettings.provider, stableSchema]);
+  }, [explainDatasetEnabled, filteredRawRows, gridStore, querySettings.provider]);
 
   useEffect(() => {
+    if (!suggestionsEnabled) {
+      setGeneratedSuggestions([]);
+      setSuggestionsLoading(false);
+      return;
+    }
+
     let cancelled = false;
     setSuggestionsLoading(true);
 
-    generateQuerySuggestions(data, stableSchema, {
+    generateQuerySuggestions(data, stableSchemaRef.current, {
       provider: querySettings.provider,
-      includeAI: querySettings.mode === "ai",
+      includeAI: querySettings.mode === "ai" && resolvedAnalyticsFeatures.aiQuery,
     })
       .then((suggestions) => {
         if (cancelled) return;
@@ -808,7 +926,14 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     return () => {
       cancelled = true;
     };
-  }, [data, querySettings.mode, querySettings.provider, stableSchema]);
+  }, [
+    data,
+    querySettings.mode,
+    querySettings.provider,
+    resolvedAnalyticsFeatures.aiQuery,
+    schemaSignature,
+    suggestionsEnabled,
+  ]);
 
   const allSuggestions = useMemo(
     () => mergeSuggestions(promptSuggestions, generatedSuggestions),
@@ -818,14 +943,23 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
   const runSuggestionPrompt = useCallback(
     async (prompt: string) => {
       if (loading) return;
+      const mode = resolveRequestedQueryMode(querySettings.mode, resolvedAnalyticsFeatures);
+      if (!mode) return;
       await onSubmitQuery({
         prompt,
-        mode: querySettings.mode,
+        mode,
         scope: querySettings.scope,
         provider: querySettings.provider,
       });
     },
-    [loading, onSubmitQuery, querySettings.mode, querySettings.provider, querySettings.scope],
+    [
+      loading,
+      onSubmitQuery,
+      querySettings.mode,
+      querySettings.provider,
+      querySettings.scope,
+      resolvedAnalyticsFeatures,
+    ],
   );
 
   const groupedFocusColumns = useMemo<TableColumn<GridRow>[] | null>(() => {
@@ -892,47 +1026,42 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
 
   useImperativeHandle(
     ref,
-    (): RGGridApi => ({
+    (): RGGridAnalyticsApi => ({
       sort: (column, direction) => {
         const next = engineRef.current?.sort(column, direction);
         if (next) {
-          latestChartIntentRef.current = null;
           syncDerivedState(next);
         }
       },
       filter: (column, operator, value) => {
         const next = engineRef.current?.filter(column, operator, value);
         if (next) {
-          latestChartIntentRef.current = null;
           syncDerivedState(next);
         }
       },
       groupBy: (column) => {
         const next = engineRef.current?.groupBy(column);
         if (next) {
-          latestChartIntentRef.current = null;
           syncDerivedState(next);
         }
       },
       aggregate: (column, type) => {
         const next = engineRef.current?.aggregate(column, type);
         if (next) {
-          latestChartIntentRef.current = null;
           syncDerivedState(next);
         }
       },
       limit: (value) => {
         const next = engineRef.current?.limit(value);
         if (next) {
-          latestChartIntentRef.current = null;
           syncDerivedState(next);
         }
       },
       execute: (nextCommands) => {
-        executeCommands(nextCommands, null, "replace");
+        executeCommands(nextCommands, "replace");
       },
       append: (nextCommands) => {
-        executeCommands(nextCommands, undefined, "append");
+        executeCommands(nextCommands, "append");
       },
       runNLQ: (prompt, scope) => runNLQ(prompt, scope),
       runAIQuery: async (prompt, provider, scope) =>
@@ -943,7 +1072,6 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       clearCommands: () => {
         const next = engineRef.current?.clearCommands();
         if (next) {
-          latestChartIntentRef.current = null;
           syncDerivedState(next);
         }
       },
@@ -1005,19 +1133,36 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
           <span>Selection: {snapshot.selectedRowIds.length}</span>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
-          {showCharts ? (
-            <button
-              type="button"
-              onClick={() => {
-                runChartManually();
-              }}
-              disabled={loading || snapshot.rows.length === 0}
-              className="rounded-md border border-slate-200/50 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {chartVisible ? "Refresh Chart" : "Generate Chart"}
-            </button>
+          {chartsEnabled ? (
+            <div className="flex items-center gap-2">
+              <select
+                value={chartSelection}
+                onChange={(event) => setChartSelection(event.target.value as ChartSelection)}
+                disabled={loading || snapshot.rows.length === 0}
+                className="rounded-md border border-slate-200/50 bg-white/10 px-2 py-1.5 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
+                title="Auto uses deterministic chart generation from current commands."
+              >
+                <option value="auto" className="text-slate-900">Chart: Auto</option>
+                <option value="bar" className="text-slate-900">Bar</option>
+                <option value="line" className="text-slate-900">Line</option>
+                <option value="graph" className="text-slate-900">Graph</option>
+                <option value="area" className="text-slate-900">Area</option>
+                <option value="pie" className="text-slate-900">Pie</option>
+                <option value="scatter" className="text-slate-900">Scatter</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  runChartManually(chartSelection);
+                }}
+                disabled={loading || snapshot.rows.length === 0}
+                className="rounded-md border border-slate-200/50 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {chartVisible ? "Refresh Chart" : "Generate Chart"}
+              </button>
+            </div>
           ) : null}
-          {showInsights ? (
+          {insightsEnabled ? (
             <button
               type="button"
               onClick={runInsightsManually}
@@ -1027,42 +1172,54 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
               {insightsVisible ? "Refresh Insights" : "Run Insights"}
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              void runExplainDatasetManually();
-            }}
-            disabled={loading || datasetExplainLoading || filteredRawRows.length === 0}
-            className="rounded-md border border-slate-200/50 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {datasetExplainLoading
-              ? "Explaining..."
-              : datasetExplainVisible
-                ? "Refresh Explanation"
-                : "Explain Dataset"}
-          </button>
+          {explainDatasetEnabled ? (
+            <button
+              type="button"
+              onClick={() => {
+                void runExplainDatasetManually();
+              }}
+              disabled={loading || datasetExplainLoading || filteredRawRows.length === 0}
+              className="rounded-md border border-slate-200/50 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {datasetExplainLoading
+                ? "Explaining..."
+                : datasetExplainVisible
+                  ? "Refresh Explanation"
+                  : "Explain Dataset"}
+            </button>
+          ) : null}
         </div>
       </div>
 
-      {showQueryInput ? (
+      {queryInputEnabled ? (
         <>
           <AiQueryInput
             loading={loading}
-            defaultMode={defaultQueryMode}
+            defaultMode={defaultResolvedMode}
+            availableModes={availableQueryModes}
             defaultScope={defaultPromptScope}
             history={queryHistory}
             provider={defaultProvider}
             suggestions={[]}
             onSubmit={onSubmitQuery}
-            onSettingsChange={setQuerySettings}
-          />
-          <AiSuggestions
-            suggestions={allSuggestions}
-            loading={suggestionsLoading}
-            onSelect={(suggestion) => {
-              void runSuggestionPrompt(suggestion);
+            onSettingsChange={(settings) => {
+              const mode = resolveRequestedQueryMode(settings.mode, resolvedAnalyticsFeatures);
+              if (!mode) return;
+              setQuerySettings({
+                ...settings,
+                mode,
+              });
             }}
           />
+          {suggestionsEnabled ? (
+            <AiSuggestions
+              suggestions={allSuggestions}
+              loading={suggestionsLoading}
+              onSelect={(suggestion) => {
+                void runSuggestionPrompt(suggestion);
+              }}
+            />
+          ) : null}
         </>
       ) : null}
 
@@ -1137,10 +1294,10 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
         </div>
       ) : null}
 
-      {showCharts && chartVisible ? <ChartRenderer config={chart} /> : null}
-      {showInsights && insightsVisible ? <InsightsPanel report={insights} /> : null}
+      {chartsEnabled && chartVisible ? <ChartRenderer config={chart} /> : null}
+      {insightsEnabled && insightsVisible ? <InsightsPanel report={insights} /> : null}
     </div>
   );
 });
 
-export default RGGrid;
+export default RGGridAnalytics;

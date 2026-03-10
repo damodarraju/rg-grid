@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import AdvancedTable, {
   Column,
   type RGGridHandle,
@@ -1268,10 +1269,12 @@ const ORG_COLUMNS: Column<OrgMember>[] = [
     render: (_value, row) => (
       <div className="flex items-center gap-2 min-w-0">
         {row.avatar ? (
-          <img
+          <Image
             src={row.avatar}
             alt={`${row.name} avatar`}
-            loading="lazy"
+            width={28}
+            height={28}
+            unoptimized
             className="h-7 w-7 rounded-full border border-grey-100 dark:border-slate-700 object-cover flex-shrink-0"
           />
         ) : (
@@ -1354,10 +1357,12 @@ const MEDIA_COLUMNS: Column<MediaNode>[] = [
     render: (_value, row) => (
       <div className="flex items-center gap-2 min-w-0">
         {row.cover ? (
-          <img
+          <Image
             src={row.cover}
             alt={`${row.title} cover`}
-            loading="lazy"
+            width={40}
+            height={40}
+            unoptimized
             className="h-10 w-10 rounded-md border border-grey-100 dark:border-slate-700 object-cover flex-shrink-0"
           />
         ) : (
@@ -1621,9 +1626,6 @@ export default function Home() {
             sortable
             resizable
             rowReorderable={false}
-            onStateChange={(row, nextState) => {
-              console.log("Workflow updated:", row.id, nextState);
-            }}
           />
         </section>
 

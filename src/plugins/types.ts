@@ -1,12 +1,6 @@
 import type React from "react";
 import type { AdvancedTableProps, Column } from "../components/advancedTable";
-import type {
-  AIAggregateAction,
-  AIFilterAction,
-  AIGroupAction,
-  AILimitAction,
-  AISortAction,
-} from "../types/nlq";
+import type { GridCommand } from "../grid/gridCommands";
 
 export type CoreRow<T> = {
   id: string | number;
@@ -32,11 +26,11 @@ export type GridApi<T> = {
     source?: string,
   ) => { previousRow: T; nextRow: T } | null;
   resetPromptActions?: () => void;
-  setFilter?: (filter: AIFilterAction) => void;
-  setSort?: (sort: AISortAction) => void;
-  setGroup?: (group: AIGroupAction) => void;
-  setLimit?: (limit: AILimitAction) => void;
-  setAggregate?: (aggregate: AIAggregateAction) => void;
+  setFilter?: (filter: Extract<GridCommand, { type: "filter" }>) => void;
+  setSort?: (sort: Extract<GridCommand, { type: "sort" }>) => void;
+  setGroup?: (group: Extract<GridCommand, { type: "group" }>) => void;
+  setLimit?: (limit: Extract<GridCommand, { type: "limit" }>) => void;
+  setAggregate?: (aggregate: Extract<GridCommand, { type: "aggregate" }>) => void;
 };
 
 export type GridContext<T> = {

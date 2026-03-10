@@ -64,8 +64,6 @@ export { useTreePlugin } from "./plugins/treePlugin";
 export { useRulesPlugin } from "./plugins/rulesPlugin";
 export { useAuditPlugin } from "./plugins/auditPlugin";
 export { useWorkflowPlugin } from "./plugins/workflowPlugin";
-export { aiPromptPlugin } from "./plugins/aiPromptPlugin";
-export type { AIPromptPluginApi, AIPromptPluginOptions } from "./plugins/aiPromptPlugin";
 export { openAIProvider } from "./plugins/aiProvider";
 export {
   groqProvider,
@@ -101,7 +99,6 @@ export type {
   AIGroupAction,
   AILimitAction,
   AIAggregateAction,
-  GridAction,
   PromptResult,
   AIResponse,
   GridSchemaColumnType,
@@ -114,11 +111,11 @@ export type {
 export type { AIProviderRequest } from "./types/ai";
 
 // ─── AI-native analytics layer ───────────────────────────────────────────────
-export { default as AnalyticsRGGrid } from "./components/RGGrid";
+export { default as RGGridAnalytics } from "./components/RGGridAnalytics";
 export type {
-  RGGridProps as AnalyticsRGGridProps,
-  RGGridApi,
-} from "./components/RGGrid";
+  RGGridAnalyticsProps,
+  RGGridAnalyticsApi,
+} from "./components/RGGridAnalytics";
 export { default as AiQueryInput } from "./components/AiQueryInput";
 export type {
   AiQueryInputProps,
@@ -138,6 +135,8 @@ export type {
   GridEnginePlugin,
 } from "./grid/coreEngine";
 export type { GridCommand, GridCommandBatch } from "./grid/gridCommands";
+export { createQueryHistory } from "./grid/queryHistory";
+export type { QueryHistoryScope, QueryHistoryStore } from "./grid/queryHistory";
 export { executeCommands } from "./grid/commandExecutor";
 export type { CommandExecutionResult } from "./grid/commandExecutor";
 export {
@@ -189,10 +188,11 @@ export {
   translateAIResponse,
   toGridCommands,
 } from "./ai/queryTranslator";
-export type { TranslatedAIQuery, ChartIntent } from "./ai/queryTranslator";
+export type { TranslatedAIQuery } from "./ai/queryTranslator";
 export { validateAIResponse } from "./ai/responseValidator";
 export type {
   ValidatedAIResponse,
+  AIChartConfig,
   SupportedChartType,
 } from "./ai/responseValidator";
 
@@ -213,6 +213,17 @@ export { createChartPlugin, chartPlugin } from "./plugins/chartPlugin";
 export type { ChartPlugin, ChartPluginOptions } from "./plugins/chartPlugin";
 export { ruleEnginePlugin } from "./plugins/ruleEnginePlugin";
 export type { RuleEnginePluginApi } from "./plugins/ruleEnginePlugin";
+export {
+  analyticsSuite,
+  resolveAnalyticsFeatureToggles,
+  DEFAULT_ANALYTICS_FEATURES,
+} from "./plugins/analyticsSuite";
+export type {
+  AnalyticsSuiteApi,
+  AnalyticsSuiteOptions,
+  AnalyticsFeatureToggles,
+  ResolvedAnalyticsFeatureToggles,
+} from "./plugins/analyticsSuite";
 
 export { generateChartConfig, generateChartFromCommands } from "./charts/chartGenerator";
 export type {

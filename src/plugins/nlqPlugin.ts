@@ -7,7 +7,7 @@ import {
   type GridCommand,
   type GridCommandBatch,
 } from "../grid/gridCommands";
-import type { GridPlugin } from "../grid/pluginSystem";
+import type { GridInstance, GridPlugin } from "../grid/pluginSystem";
 
 export type NLQParseContext = {
   schema: GridSchemaColumn[];
@@ -413,6 +413,54 @@ const dedupeCommands = (commands: GridCommand[]): GridCommand[] => {
   return result;
 };
 
+const sanitizeCommandForSchema = (
+  command: GridCommand,
+  schema: GridSchemaColumn[],
+): GridCommand | null => {
+  if (command.type === "limit") {
+    if (!Number.isFinite(command.value) || command.value <= 0) return null;
+    return {
+      ...command,
+      value: Math.floor(command.value),
+    };
+  }
+
+  const resolvedColumn = resolveSchemaColumn(command.column, schema);
+  if (!resolvedColumn) return null;
+
+  if (command.type === "sort") {
+    if (command.direction !== "asc" && command.direction !== "desc") return null;
+    return {
+      ...command,
+      column: resolvedColumn,
+    };
+  }
+
+  if (command.type === "aggregate") {
+    if (command.fn !== "sum" && command.fn !== "avg" && command.fn !== "count") {
+      return null;
+    }
+    return {
+      ...command,
+      column: resolvedColumn,
+    };
+  }
+
+  return {
+    ...command,
+    column: resolvedColumn,
+  };
+};
+
+const sanitizeCommandsForSchema = (
+  commands: GridCommandBatch,
+  schema: GridSchemaColumn[],
+): GridCommand[] => {
+  return commands
+    .map((command) => sanitizeCommandForSchema(command, schema))
+    .filter((command): command is GridCommand => Boolean(command));
+};
+
 export const parseNLQPrompt = (
   prompt: string,
   context: NLQParseContext,
@@ -470,10 +518,15 @@ export const parseNLQPrompt = (
   }
 
   const deduped = dedupeCommands(commands);
-  const merged = mergeFollowUpCommands(context.previousCommands ?? [], deduped);
+  const sanitizedPrevious = sanitizeCommandsForSchema(
+    context.previousCommands ?? [],
+    context.schema,
+  );
+  const merged = mergeFollowUpCommands(sanitizedPrevious, deduped);
+  const schemaAwareCommands = sanitizeCommandsForSchema(merged, context.schema);
 
   return {
-    commands: merged,
+    commands: schemaAwareCommands,
     matchedRules,
   };
 };
@@ -491,11 +544,13 @@ export const createNLQPlugin = (): NLQPlugin => {
 };
 
 export const nlqPlugin = (): GridPlugin => {
-  return {
+  const plugin: GridPlugin = {
     name: "nlqPlugin",
-    install: (grid) => {
+    install: (grid: GridInstance): void => {
       const api = createNLQPlugin();
       grid.setFeature<NLQPlugin>("nlqPlugin", api);
     },
   };
+
+  return plugin;
 };
