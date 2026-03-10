@@ -142,8 +142,10 @@ This project now includes an AI-native analytics layer on top of RG Grid with:
 - Natural Language Query (deterministic parser)
 - AI query engine (schema-aware JSON output)
 - On-demand insights (manual trigger button / API)
+- Explain Dataset (summary stats + AI narrative)
 - Anomaly detection (mean/std-dev/z-score + sudden deltas)
 - AI-generated charts (manual trigger button / API)
+- AI query suggestions engine (click-to-run prompts)
 - Multi-provider AI support (`openai`, `groq`, `gemini`, `huggingface`)
 - Conversational query history for follow-ups like `Only for Q3`
 
@@ -168,7 +170,25 @@ Imperative API stays API-first:
 - `execute` / `append`
 - `runNLQ` / `runAIQuery`
 - `generateChart` / `runInsights`
+- `explainDataset`
 - `getSnapshot`, `getChart`, `getInsights`, `getQueryHistory`
+
+Plugin runtime is API-first:
+
+```ts
+export interface GridPlugin {
+  name: string;
+  install(grid: GridInstance): void;
+}
+```
+
+`RGGrid` installs plugins with `grid.use(plugin)` and ships built-ins:
+
+- `aiQueryPlugin`
+- `nlqPlugin`
+- `ruleEnginePlugin`
+- `insightsPlugin`
+- `chartPlugin`
 
 ## Analytics Grid Quick Start
 

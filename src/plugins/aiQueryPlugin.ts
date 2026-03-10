@@ -16,6 +16,7 @@ import {
 } from "../ai/providerManager";
 import { translateAIResponse, type ChartIntent } from "../ai/queryTranslator";
 import { resolveContinuationFromScope } from "../ai/queryScope";
+import type { GridPlugin } from "../grid/pluginSystem";
 
 export type QueryScope = "auto" | "fresh" | "continue";
 
@@ -48,6 +49,13 @@ export type AIQueryPluginOptions = {
   ) => void;
   getCurrentCommands?: () => GridCommandBatch;
   maxHistory?: number;
+};
+
+export type AIQueryGridPluginOptions = {
+  schema?: GridSchemaColumn[];
+  providerManager?: ProviderManager;
+  maxHistory?: number;
+  onExecute?: AIQueryPluginOptions["executeCommands"];
 };
 
 const createId = (): string =>
@@ -151,6 +159,31 @@ export const createAIQueryPlugin = (
     getHistory: () => [...history],
     clearHistory: () => {
       history.splice(0, history.length);
+    },
+  };
+};
+
+export const aiQueryPlugin = (
+  options: AIQueryGridPluginOptions = {},
+): GridPlugin => {
+  return {
+    name: "aiQueryPlugin",
+    install: (grid) => {
+      const api = createAIQueryPlugin({
+        schema: options.schema ?? grid.getSchema(),
+        providerManager: options.providerManager,
+        maxHistory: options.maxHistory,
+        executeCommands: (commands, context) => {
+          if (options.onExecute) {
+            options.onExecute(commands, context);
+            return;
+          }
+          grid.execute(commands, "replace");
+        },
+        getCurrentCommands: () => grid.getCommands(),
+      });
+
+      grid.setFeature<AIQueryPlugin>("aiQueryPlugin", api);
     },
   };
 };

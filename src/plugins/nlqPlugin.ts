@@ -7,6 +7,7 @@ import {
   type GridCommand,
   type GridCommandBatch,
 } from "../grid/gridCommands";
+import type { GridPlugin } from "../grid/pluginSystem";
 
 export type NLQParseContext = {
   schema: GridSchemaColumn[];
@@ -486,5 +487,15 @@ export const createNLQPlugin = (): NLQPlugin => {
   return {
     name: "nlqPlugin",
     parse: parseNLQPrompt,
+  };
+};
+
+export const nlqPlugin = (): GridPlugin => {
+  return {
+    name: "nlqPlugin",
+    install: (grid) => {
+      const api = createNLQPlugin();
+      grid.setFeature<NLQPlugin>("nlqPlugin", api);
+    },
   };
 };

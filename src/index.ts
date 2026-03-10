@@ -126,6 +126,8 @@ export type {
   PromptScope,
   QueryHistoryEntry,
 } from "./components/AiQueryInput";
+export { default as AiSuggestions } from "./components/AiSuggestions";
+export type { AiSuggestionsProps } from "./components/AiSuggestions";
 export { default as InsightsPanel } from "./components/InsightsPanel";
 export type { InsightsPanelProps } from "./components/InsightsPanel";
 
@@ -149,6 +151,13 @@ export type {
   GridColumnType,
   GridColumnDefinition,
 } from "./grid/columnManager";
+export { createGridInstance } from "./grid/pluginSystem";
+export type {
+  BeforeExecuteHook,
+  AfterExecuteHook,
+  GridInstance,
+  GridPlugin as AnalyticsGridPlugin,
+} from "./grid/pluginSystem";
 
 export {
   createDefaultProviderManager,
@@ -172,6 +181,11 @@ export { createGeminiProvider } from "./ai/geminiProvider";
 export { createHuggingFaceProvider } from "./ai/huggingfaceProvider";
 export { buildAIQueryRequest, buildQuerySystemPrompt } from "./ai/promptBuilder";
 export {
+  generateQuerySuggestions,
+  generateDeterministicSuggestions,
+} from "./ai/suggestionsEngine";
+export type { SuggestionsEngineOptions } from "./ai/suggestionsEngine";
+export {
   translateAIResponse,
   toGridCommands,
 } from "./ai/queryTranslator";
@@ -182,20 +196,23 @@ export type {
   SupportedChartType,
 } from "./ai/responseValidator";
 
-export { createAIQueryPlugin } from "./plugins/aiQueryPlugin";
+export { createAIQueryPlugin, aiQueryPlugin } from "./plugins/aiQueryPlugin";
 export type {
   AIQueryPlugin,
+  AIQueryGridPluginOptions,
   AIQueryPluginOptions,
   AIQueryPluginResult,
   QueryScope,
   QueryHistoryItem as AIQueryHistoryItem,
 } from "./plugins/aiQueryPlugin";
-export { createNLQPlugin, parseNLQPrompt } from "./plugins/nlqPlugin";
+export { createNLQPlugin, parseNLQPrompt, nlqPlugin } from "./plugins/nlqPlugin";
 export type { NLQParseContext, NLQParseResult, NLQPlugin } from "./plugins/nlqPlugin";
-export { createInsightsPlugin } from "./plugins/insightsPlugin";
+export { createInsightsPlugin, insightsPlugin } from "./plugins/insightsPlugin";
 export type { InsightsPlugin, InsightsPluginOptions } from "./plugins/insightsPlugin";
-export { createChartPlugin } from "./plugins/chartPlugin";
+export { createChartPlugin, chartPlugin } from "./plugins/chartPlugin";
 export type { ChartPlugin, ChartPluginOptions } from "./plugins/chartPlugin";
+export { ruleEnginePlugin } from "./plugins/ruleEnginePlugin";
+export type { RuleEnginePluginApi } from "./plugins/ruleEnginePlugin";
 
 export { generateChartConfig, generateChartFromCommands } from "./charts/chartGenerator";
 export type {
@@ -210,10 +227,17 @@ export { generateInsights } from "./insights/insightEngine";
 export type { InsightReport } from "./insights/insightEngine";
 export { detectAnomalies } from "./insights/anomalyDetector";
 export type { Anomaly, AnomalyType } from "./insights/anomalyDetector";
-export { explainDataset } from "./insights/explainDataset";
+export {
+  explainDataset,
+  explainDatasetWithAI,
+  computeDatasetSummary,
+} from "./insights/explainDataset";
 export type {
   DatasetExplanation,
   ColumnExplanation,
+  DatasetSummary,
+  RevenueBreakdown,
+  ExplainDatasetOptions,
 } from "./insights/explainDataset";
 
 // ─── Legacy aliases (backward compatible) ────────────────────────────────────

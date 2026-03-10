@@ -28,6 +28,11 @@ export type AiQueryInputProps = {
     scope: PromptScope;
     provider: AIProviderName;
   }) => Promise<void> | void;
+  onSettingsChange?: (payload: {
+    mode: QueryMode;
+    scope: PromptScope;
+    provider: AIProviderName;
+  }) => void;
 };
 
 const DEFAULT_PROVIDERS: AIProviderName[] = [
@@ -47,6 +52,7 @@ export const AiQueryInput: React.FC<AiQueryInputProps> = ({
   history = [],
   suggestions = [],
   onSubmit,
+  onSettingsChange,
 }) => {
   const [prompt, setPrompt] = useState("");
   const [mode, setMode] = useState<QueryMode>(defaultMode);
@@ -64,6 +70,14 @@ export const AiQueryInput: React.FC<AiQueryInputProps> = ({
   useEffect(() => {
     setActiveProvider(provider);
   }, [provider]);
+
+  useEffect(() => {
+    onSettingsChange?.({
+      mode,
+      scope,
+      provider: activeProvider,
+    });
+  }, [activeProvider, mode, onSettingsChange, scope]);
 
   const canSubmit = prompt.trim().length > 0 && !loading;
 

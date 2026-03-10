@@ -1,6 +1,7 @@
 import type { GridSchemaColumn } from "../grid/columnManager";
 import type { GridCommand } from "../grid/gridCommands";
 import type { GridRow } from "../grid/rowModel";
+import type { GridPlugin } from "../grid/pluginSystem";
 import {
   generateChartConfig,
   generateChartFromCommands,
@@ -59,5 +60,20 @@ export const createChartPlugin = (options: ChartPluginOptions): ChartPlugin => {
       return publish(chart);
     },
     getLastChart: () => lastChart,
+  };
+};
+
+export const chartPlugin = (options: Omit<ChartPluginOptions, "schema"> & {
+  schema?: GridSchemaColumn[];
+} = {}): GridPlugin => {
+  return {
+    name: "chartPlugin",
+    install: (grid) => {
+      const api = createChartPlugin({
+        ...options,
+        schema: options.schema ?? grid.getSchema(),
+      });
+      grid.setFeature<ChartPlugin>("chartPlugin", api);
+    },
   };
 };

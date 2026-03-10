@@ -1,6 +1,7 @@
 import type { GridSchemaColumn } from "../grid/columnManager";
 import type { GridRow } from "../grid/rowModel";
 import { generateInsights, type InsightReport } from "../insights/insightEngine";
+import type { GridPlugin } from "../grid/pluginSystem";
 
 export type InsightsPluginOptions = {
   schema: GridSchemaColumn[];
@@ -27,5 +28,20 @@ export const createInsightsPlugin = (
       return report;
     },
     getLastReport: () => lastReport,
+  };
+};
+
+export const insightsPlugin = (options: Omit<InsightsPluginOptions, "schema"> & {
+  schema?: GridSchemaColumn[];
+} = {}): GridPlugin => {
+  return {
+    name: "insightsPlugin",
+    install: (grid) => {
+      const api = createInsightsPlugin({
+        ...options,
+        schema: options.schema ?? grid.getSchema(),
+      });
+      grid.setFeature<InsightsPlugin>("insightsPlugin", api);
+    },
   };
 };

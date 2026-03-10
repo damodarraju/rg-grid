@@ -145,7 +145,7 @@ type LegacyGridPlugin<T> = {
     hooks?: GridPluginHooks<T>;
     api?: Record<string, unknown>;
 };
-type GridPlugin<T> = FeaturePlugin<T> | LegacyGridPlugin<T>;
+type GridPlugin$1<T> = FeaturePlugin<T> | LegacyGridPlugin<T>;
 
 type TreeRowId = string | number;
 type TreeConfig<T> = {
@@ -287,7 +287,7 @@ type AdvancedTableProps<T> = {
     rules?: Rule<T>[];
     workflow?: WorkflowConfig<T>;
     onStateChange?: (row: T, newState: string) => void;
-    plugins?: GridPlugin<T>[];
+    plugins?: GridPlugin$1<T>[];
     tree?: TreeConfig<T>;
     defaultPageSize?: number;
     sortable?: boolean;
@@ -650,6 +650,11 @@ type AiQueryInputProps = {
         scope: PromptScope;
         provider: AIProviderName;
     }) => Promise<void> | void;
+    onSettingsChange?: (payload: {
+        mode: QueryMode;
+        scope: PromptScope;
+        provider: AIProviderName;
+    }) => void;
 };
 declare const AiQueryInput: React.FC<AiQueryInputProps>;
 
@@ -795,11 +800,35 @@ type ColumnExplanation = {
     type: GridSchemaColumn["type"];
     summary: string;
 };
+type RevenueBreakdown = {
+    key: string;
+    revenue: number;
+};
+type DatasetSummary = {
+    totalRows: number;
+    totalRevenue: number;
+    revenueByCountry: RevenueBreakdown[];
+    revenueByQuarter: RevenueBreakdown[];
+    revenueColumn: string | null;
+    countryColumn: string | null;
+    quarterColumn: string | null;
+};
 type DatasetExplanation = {
     overview: string[];
     columns: ColumnExplanation[];
+    summary: DatasetSummary;
+    analysis: string[];
+    source: "deterministic" | "ai";
+    modelOutput?: string | null;
 };
+type ExplainDatasetOptions = {
+    provider?: AIProviderName;
+    providerManager?: ProviderManager;
+    maxInsights?: number;
+};
+declare const computeDatasetSummary: (rows: GridRow[], schema: GridSchemaColumn[]) => DatasetSummary;
 declare const explainDataset: (rows: GridRow[], schema: GridSchemaColumn[]) => DatasetExplanation;
+declare const explainDatasetWithAI: (rows: GridRow[], schema: GridSchemaColumn[], options?: ExplainDatasetOptions) => Promise<DatasetExplanation>;
 
 type InsightReport = {
     insights: string[];
@@ -842,18 +871,49 @@ type RGGridApi = {
     clearHistory: () => void;
     generateChart: (preferredType?: ChartType) => ChartConfig | null;
     runInsights: () => InsightReport;
+    explainDataset: () => Promise<DatasetExplanation | null>;
     getChart: () => ChartConfig | null;
     getInsights: () => InsightReport | null;
+    getDatasetExplanation: () => DatasetExplanation | null;
     getQueryHistory: () => QueryHistoryEntry[];
     getSnapshot: () => GridEngineSnapshot;
 };
 declare const RGGrid: React.ForwardRefExoticComponent<RGGridProps & React.RefAttributes<RGGridApi>>;
+
+type AiSuggestionsProps = {
+    suggestions: string[];
+    title?: string;
+    loading?: boolean;
+    onSelect: (suggestion: string) => void;
+};
+declare const AiSuggestions: React.FC<AiSuggestionsProps>;
 
 type InsightsPanelProps = {
     report: InsightReport | null;
     title?: string;
 };
 declare const InsightsPanel: React.FC<InsightsPanelProps>;
+
+type BeforeExecuteHook = (commands: GridCommandBatch, grid: GridInstance) => GridCommandBatch;
+type AfterExecuteHook = (snapshot: GridEngineSnapshot, grid: GridInstance) => void;
+interface GridPlugin {
+    name: string;
+    install(grid: GridInstance): void;
+}
+interface GridInstance {
+    use(plugin: GridPlugin): void;
+    resetPlugins(): void;
+    execute(commands: GridCommandBatch, mode?: "replace" | "append"): GridEngineSnapshot;
+    getCommands(): GridCommandBatch;
+    getSnapshot(): GridEngineSnapshot;
+    getSchema(): GridSchemaColumn[];
+    onBeforeExecute(hook: BeforeExecuteHook): () => void;
+    onAfterExecute(hook: AfterExecuteHook): () => void;
+    setFeature<T>(name: string, feature: T): void;
+    getFeature<T>(name: string): T | undefined;
+    hasFeature(name: string): boolean;
+}
+declare const createGridInstance: (engine: CoreEngine<GridRow$1>) => GridInstance;
 
 type QueryScopeValue = "auto" | "fresh" | "continue";
 declare const isContinuationPrompt: (prompt: string) => boolean;
@@ -874,6 +934,15 @@ type BuildQueryRequestInput = {
     history?: ConversationMessage[];
 };
 declare const buildAIQueryRequest: (input: BuildQueryRequestInput) => AIQueryRequest;
+
+type SuggestionsEngineOptions = {
+    provider?: AIProviderName;
+    providerManager?: ProviderManager;
+    maxSuggestions?: number;
+    includeAI?: boolean;
+};
+declare const generateDeterministicSuggestions: (rows: GridRow[], schema: GridSchemaColumn[], maxSuggestions?: number) => string[];
+declare const generateQuerySuggestions: (rows: GridRow[], schema: GridSchemaColumn[], options?: SuggestionsEngineOptions) => Promise<string[]>;
 
 type SupportedChartType = "bar" | "line" | "pie" | "area";
 type ParsedAggregate = {
@@ -942,6 +1011,12 @@ type AIQueryPluginOptions = {
     getCurrentCommands?: () => GridCommandBatch;
     maxHistory?: number;
 };
+type AIQueryGridPluginOptions = {
+    schema?: GridSchemaColumn[];
+    providerManager?: ProviderManager;
+    maxHistory?: number;
+    onExecute?: AIQueryPluginOptions["executeCommands"];
+};
 type AIQueryPlugin = {
     name: "aiQueryPlugin";
     runPrompt: (prompt: string, provider?: AIProviderName, scope?: QueryScope) => Promise<AIQueryPluginResult>;
@@ -951,6 +1026,7 @@ type AIQueryPlugin = {
     clearHistory: () => void;
 };
 declare const createAIQueryPlugin: (options: AIQueryPluginOptions) => AIQueryPlugin;
+declare const aiQueryPlugin: (options?: AIQueryGridPluginOptions) => GridPlugin;
 
 type NLQParseContext = {
     schema: GridSchemaColumn[];
@@ -966,6 +1042,7 @@ type NLQPlugin = {
     parse: (prompt: string, context: NLQParseContext) => NLQParseResult;
 };
 declare const createNLQPlugin: () => NLQPlugin;
+declare const nlqPlugin: () => GridPlugin;
 
 type InsightsPluginOptions = {
     schema: GridSchemaColumn[];
@@ -977,6 +1054,9 @@ type InsightsPlugin = {
     getLastReport: () => InsightReport | null;
 };
 declare const createInsightsPlugin: (options: InsightsPluginOptions) => InsightsPlugin;
+declare const insightsPlugin: (options?: Omit<InsightsPluginOptions, "schema"> & {
+    schema?: GridSchemaColumn[];
+}) => GridPlugin;
 
 type ChartPluginOptions = {
     schema: GridSchemaColumn[];
@@ -994,6 +1074,14 @@ type ChartPlugin = {
     getLastChart: () => ChartConfig | null;
 };
 declare const createChartPlugin: (options: ChartPluginOptions) => ChartPlugin;
+declare const chartPlugin: (options?: Omit<ChartPluginOptions, "schema"> & {
+    schema?: GridSchemaColumn[];
+}) => GridPlugin;
+
+type RuleEnginePluginApi = {
+    normalizeCommands: (commands: GridCommandBatch) => GridCommandBatch;
+};
+declare const ruleEnginePlugin: () => GridPlugin;
 
 type ChartRendererProps = {
     config: ChartConfig | null;
@@ -1001,4 +1089,4 @@ type ChartRendererProps = {
 };
 declare const ChartRenderer: React.FC<ChartRendererProps>;
 
-export { type AIAggregateAction, type AIFilterAction$1 as AIFilterAction, type AIGroupAction$1 as AIGroupAction, type AILimitAction$1 as AILimitAction, AIPromptBar, type AIPromptPluginApi, type AIPromptPluginOptions, type AIProvider$2 as AIProvider, type AIProviderName, type AIProviderRequest, type QueryHistoryItem as AIQueryHistoryItem, type AIQueryPlugin, type AIQueryPluginOptions, type AIQueryPluginResult, type AIQueryRequest, type AIResponse$1 as AIResponse, type AISortAction$1 as AISortAction, AdvancedTable, type AdvancedTableProps, AiQueryInput, type AiQueryInputProps, type AIProvider as AnalyticsAIProvider, RGGrid as AnalyticsRGGrid, type RGGridProps as AnalyticsRGGridProps, type Anomaly, type AnomalyType, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type ChartConfig, type ChartGenerationInput, type ChartIntent$1 as ChartIntent, type ChartPlugin, type ChartPluginOptions, ChartRenderer, type ChartRendererProps, type ChartType, type Column, type ColumnExplanation, type CommandExecutionResult, type ConversationMessage, CoreEngine, type CoreEngineOptions, type CoreRow, type CreateAIProviderFromEnvOptions, DEFAULT_PROMPT_RULES, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, type DatasetExplanation, type GridSchemaColumn as EngineGridSchemaColumn, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GeminiProviderOptions, type GridAction$1 as GridAction, type GridApi, type GridColumnDefinition, type GridColumnType, type GridCommand, type GridCommandBatch, type GridContext, type GridEnginePlugin, type GridEngineSnapshot, type GridFilterOperator$1 as GridFilterOperator, type GridPlugin, type GridPluginHooks, type GridRulesState, type GridSchema$1 as GridSchema, type GridSchemaColumn$2 as GridSchemaColumn, type GridSchemaColumnType$1 as GridSchemaColumnType, type GroqProviderOptions, type HuggingFaceProviderOptions, type InsightReport, InsightsPanel, type InsightsPanelProps, type InsightsPlugin, type InsightsPluginOptions, type LegacyGridPlugin, type NLQParseContext, type NLQParseResult, type NLQPlugin, type Rule$1 as NLQRule, type OpenAIProviderOptions, type PromptInterpreter, type PromptResult, type PromptRule, type PromptRuleAccumulator, type PromptRuleContext, type PromptScope, ProviderManager, type QueryHistoryEntry, type QueryMode, type QueryScope, type QueryScopeValue, AdvancedTable as RGGrid, type RGGridApi, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type SupportedAIProvider, type SupportedChartType, type TranslatedAIQuery, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ValidatedAIResponse, type ViewRow, type WorkflowApi, type WorkflowConfig, aiPromptPlugin, buildAIQueryRequest, buildDatasetSchema, buildFeedbackFromActions, buildQuerySystemPrompt, createAIProviderFromEnv, createAIQueryPlugin, createChartPlugin, createCoreEngine, createDefaultProviderManager, createGeminiProvider, createGroqProvider, createHttpProvider, createHuggingFaceProvider, createInsightsPlugin, createNLQPlugin, createOpenAIProvider, createPromptRuleContext, detectAnomalies, executeCommands, explainDataset, geminiProvider, generateChartConfig, generateChartFromCommands, generateInsights, groqProvider, huggingFaceProvider, inferColumnType, isContinuationPrompt, openAIProvider, parseNLQPrompt, parsePrompt, resolveAIProviderFromEnv, resolveContinuationFromScope, resolveSchemaColumn, sortFeaturePlugins, toGridColumns, toGridCommands, translateAIResponse, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin, validateAIResponse, validatePromptResult };
+export { type AIAggregateAction, type AIFilterAction$1 as AIFilterAction, type AIGroupAction$1 as AIGroupAction, type AILimitAction$1 as AILimitAction, AIPromptBar, type AIPromptPluginApi, type AIPromptPluginOptions, type AIProvider$2 as AIProvider, type AIProviderName, type AIProviderRequest, type AIQueryGridPluginOptions, type QueryHistoryItem as AIQueryHistoryItem, type AIQueryPlugin, type AIQueryPluginOptions, type AIQueryPluginResult, type AIQueryRequest, type AIResponse$1 as AIResponse, type AISortAction$1 as AISortAction, AdvancedTable, type AdvancedTableProps, type AfterExecuteHook, AiQueryInput, type AiQueryInputProps, AiSuggestions, type AiSuggestionsProps, type AIProvider as AnalyticsAIProvider, type GridPlugin as AnalyticsGridPlugin, RGGrid as AnalyticsRGGrid, type RGGridProps as AnalyticsRGGridProps, type Anomaly, type AnomalyType, type AuditConfig, type AuditLog, type AuditTrailApi, type BeforeExecuteHook, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type ChartConfig, type ChartGenerationInput, type ChartIntent$1 as ChartIntent, type ChartPlugin, type ChartPluginOptions, ChartRenderer, type ChartRendererProps, type ChartType, type Column, type ColumnExplanation, type CommandExecutionResult, type ConversationMessage, CoreEngine, type CoreEngineOptions, type CoreRow, type CreateAIProviderFromEnvOptions, DEFAULT_PROMPT_RULES, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, type DatasetExplanation, type DatasetSummary, type GridSchemaColumn as EngineGridSchemaColumn, type ExplainDatasetOptions, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GeminiProviderOptions, type GridAction$1 as GridAction, type GridApi, type GridColumnDefinition, type GridColumnType, type GridCommand, type GridCommandBatch, type GridContext, type GridEnginePlugin, type GridEngineSnapshot, type GridFilterOperator$1 as GridFilterOperator, type GridInstance, type GridPlugin$1 as GridPlugin, type GridPluginHooks, type GridRulesState, type GridSchema$1 as GridSchema, type GridSchemaColumn$2 as GridSchemaColumn, type GridSchemaColumnType$1 as GridSchemaColumnType, type GroqProviderOptions, type HuggingFaceProviderOptions, type InsightReport, InsightsPanel, type InsightsPanelProps, type InsightsPlugin, type InsightsPluginOptions, type LegacyGridPlugin, type NLQParseContext, type NLQParseResult, type NLQPlugin, type Rule$1 as NLQRule, type OpenAIProviderOptions, type PromptInterpreter, type PromptResult, type PromptRule, type PromptRuleAccumulator, type PromptRuleContext, type PromptScope, ProviderManager, type QueryHistoryEntry, type QueryMode, type QueryScope, type QueryScopeValue, AdvancedTable as RGGrid, type RGGridApi, type RGGridHandle, type AdvancedTableProps as RGGridProps, type RevenueBreakdown, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleEnginePluginApi, type RuleMatch, type SuggestionsEngineOptions, type SupportedAIProvider, type SupportedChartType, type TranslatedAIQuery, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ValidatedAIResponse, type ViewRow, type WorkflowApi, type WorkflowConfig, aiPromptPlugin, aiQueryPlugin, buildAIQueryRequest, buildDatasetSchema, buildFeedbackFromActions, buildQuerySystemPrompt, chartPlugin, computeDatasetSummary, createAIProviderFromEnv, createAIQueryPlugin, createChartPlugin, createCoreEngine, createDefaultProviderManager, createGeminiProvider, createGridInstance, createGroqProvider, createHttpProvider, createHuggingFaceProvider, createInsightsPlugin, createNLQPlugin, createOpenAIProvider, createPromptRuleContext, detectAnomalies, executeCommands, explainDataset, explainDatasetWithAI, geminiProvider, generateChartConfig, generateChartFromCommands, generateDeterministicSuggestions, generateInsights, generateQuerySuggestions, groqProvider, huggingFaceProvider, inferColumnType, insightsPlugin, isContinuationPrompt, nlqPlugin, openAIProvider, parseNLQPrompt, parsePrompt, resolveAIProviderFromEnv, resolveContinuationFromScope, resolveSchemaColumn, ruleEnginePlugin, sortFeaturePlugins, toGridColumns, toGridCommands, translateAIResponse, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin, validateAIResponse, validatePromptResult };
