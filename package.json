@@ -51,8 +51,10 @@
   "dependencies": {
     "clsx": "^2.1.1",
     "lucide-react": "^0.463.0",
+    "recharts": "^3.8.0",
     "tailwind-merge": "^2.5.5",
-    "tailwindcss-animate": "^1.0.7"
+    "tailwindcss-animate": "^1.0.7",
+    "zustand": "^5.0.11"
   },
   "devDependencies": {
     "@types/node": "^20",

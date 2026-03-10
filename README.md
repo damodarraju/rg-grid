@@ -110,21 +110,21 @@ export default function Page() {
 
 ---
 
-# 🆕 What's New (This Branch)
+# 🆕 What's New (Analytics + Production Hardening)
 
-- Added parser-first `aiPromptPlugin()` that works locally without AI APIs.
-- Added strict NLQ action schema with `aggregate` and multi-column `group`.
-- Added rule-based parser modules: `parser/promptParser.ts` and `parser/rules.ts`.
-- Added dynamic column matching based on runtime grid schema.
-- Added optional `AIProvider` fallback interface: `interpret(prompt, schema)`.
-- Added prompt bar suggestions and post-execution feedback UI.
-- Added aggregate rendering support in grouped rows.
-- Added parser utility exports (`parsePrompt`, `validatePromptResult`, rule APIs).
-- Consolidated prompt demos into one page (`/ai-prompt-demo`) with a Local NLQ / AI fallback toggle.
-- Added `showSearchInput` grid prop so prompt-driven tables can run with a single query bar.
-- Added backward-compatible redirects from `/ai-prompt-local` and `/ai-prompt-ai` to `/ai-prompt-demo`.
-- Added realistic AI demo dataset with 600 customer rows on `/ai-prompt-demo`.
-- Added parser tests in `src/parser/__tests__/promptParser.test.ts`.
+- Added full AI-native analytics modules under `src/grid`, `src/ai`, `src/plugins`, `src/charts`, and `src/insights`.
+- Added analytics-focused `RGGrid` component with deterministic `GridCommand[]` execution.
+- Added prompt scope control (`auto`, `fresh`, `continue`) for reliable full-table vs follow-up behavior.
+- Added smarter grouped result rendering: grouped dimension first, tree expansion with row-level detail.
+- Added manual user-triggered insights and chart generation (button or imperative API).
+- Added multi-provider AI query support (`openai`, `groq`, `gemini`, `huggingface`) with NLQ fallback.
+- Added richer, consistent analytics demo dataset and expanded generic/complex prompt sets for all demos.
+- Added analytics demo routes:
+  - `/demo/ai-query`
+  - `/demo/nlq-query`
+  - `/demo/insights`
+- Hardened production behavior with per-grid isolated state (no cross-instance Zustand leakage).
+- Added API-first imperative methods for analytics operations (execute/append/query/chart/insight/history).
 
 ---
 
@@ -132,6 +132,133 @@ export default function Page() {
 
 Full guide:  
 📄 `docs/architecture.md`
+
+---
+
+# 🤖 AI-Native Analytics Layer (New)
+
+This project now includes an AI-native analytics layer on top of RG Grid with:
+
+- Natural Language Query (deterministic parser)
+- AI query engine (schema-aware JSON output)
+- On-demand insights (manual trigger button / API)
+- Anomaly detection (mean/std-dev/z-score + sudden deltas)
+- AI-generated charts (manual trigger button / API)
+- Multi-provider AI support (`openai`, `groq`, `gemini`, `huggingface`)
+- Conversational query history for follow-ups like `Only for Q3`
+
+## Command Contract
+
+All NLQ/AI results are translated to deterministic commands:
+
+```ts
+type GridCommand =
+  | { type: "sort"; column: string; direction: "asc" | "desc" }
+  | { type: "filter"; column: string; operator: string; value: any }
+  | { type: "group"; column: string }
+  | { type: "aggregate"; column: string; fn: "sum" | "avg" | "count" }
+  | { type: "limit"; value: number };
+```
+
+Execution always runs through `src/grid/commandExecutor.ts`.
+
+Imperative API stays API-first:
+
+- `sort`, `filter`, `groupBy`, `aggregate`, `limit`
+- `execute` / `append`
+- `runNLQ` / `runAIQuery`
+- `generateChart` / `runInsights`
+- `getSnapshot`, `getChart`, `getInsights`, `getQueryHistory`
+
+## Analytics Grid Quick Start
+
+```tsx
+import { useRef } from "react";
+import {
+  AnalyticsRGGrid,
+  type RGGridApi,
+  type GridColumnDefinition,
+} from "@rg-grid/rg-grid";
+
+type Row = {
+  id: number;
+  customer: string;
+  country: string;
+  revenue: number;
+  quarter: "Q1" | "Q2" | "Q3" | "Q4";
+};
+
+const columns: GridColumnDefinition<Row>[] = [
+  { key: "customer", label: "Customer" },
+  { key: "country", label: "Country" },
+  { key: "revenue", label: "Revenue" },
+  { key: "quarter", label: "Quarter" },
+];
+
+export default function Page() {
+  const apiRef = useRef<RGGridApi>(null);
+
+  return (
+    <AnalyticsRGGrid
+      ref={apiRef}
+      data={rows}
+      columns={columns}
+      defaultQueryMode="ai"
+      defaultProvider="openai"
+      promptSuggestions={[
+        "Top 10 customers by revenue",
+        "Revenue by country",
+        "Only for Q3",
+      ]}
+      showQueryInput
+      showInsights
+      showCharts
+    />
+  );
+}
+```
+
+## Prompt Scope Behavior
+
+- `Scope: Auto` infers follow-ups for prompts like `Only for Q3` and preserves prior intent.
+- `Scope: New from full table` starts from raw dataset and ignores prior command context.
+- `Scope: Continue current result` always merges with the current command/result context.
+
+## Module Layout
+
+- `src/grid/`: core engine, schema/column manager, row model, command execution
+- `src/plugins/`: `nlqPlugin`, `aiQueryPlugin`, `insightsPlugin`, `chartPlugin`
+- `src/ai/`: provider manager + provider adapters + prompt/response pipeline
+- `src/charts/`: chart generation + Recharts renderer
+- `src/insights/`: business insights + anomaly detection + dataset explanation
+- `src/components/`: `RGGrid`, `AiQueryInput`, `InsightsPanel`
+- `pages/demo/`: live demos
+  - `/demo/ai-query`
+  - `/demo/nlq-query`
+  - `/demo/insights`
+
+## Data Flow
+
+```text
+Prompt -> NLQ or AI Provider -> JSON -> GridCommand[] -> commandExecutor
+      -> Grid rows -> (optional manual) Insights/Anomaly + Chart generation -> UI panels
+```
+
+## Demo Usage
+
+Run:
+
+```bash
+npm run dev
+```
+
+Open:
+
+- `http://localhost:3000/demo/ai-query`
+- `http://localhost:3000/demo/nlq-query`
+- `http://localhost:3000/demo/insights`
+
+In demos, insights and charts render only after clicking `Run Insights` / `Generate Chart`.
 
 ### Deterministic Data Pipeline
 

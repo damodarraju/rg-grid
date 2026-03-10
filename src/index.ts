@@ -113,6 +113,109 @@ export type {
 } from "./types/nlq";
 export type { AIProviderRequest } from "./types/ai";
 
+// ─── AI-native analytics layer ───────────────────────────────────────────────
+export { default as AnalyticsRGGrid } from "./components/RGGrid";
+export type {
+  RGGridProps as AnalyticsRGGridProps,
+  RGGridApi,
+} from "./components/RGGrid";
+export { default as AiQueryInput } from "./components/AiQueryInput";
+export type {
+  AiQueryInputProps,
+  QueryMode,
+  PromptScope,
+  QueryHistoryEntry,
+} from "./components/AiQueryInput";
+export { default as InsightsPanel } from "./components/InsightsPanel";
+export type { InsightsPanelProps } from "./components/InsightsPanel";
+
+export { createCoreEngine, CoreEngine } from "./grid/coreEngine";
+export type {
+  CoreEngineOptions,
+  GridEngineSnapshot,
+  GridEnginePlugin,
+} from "./grid/coreEngine";
+export type { GridCommand, GridCommandBatch } from "./grid/gridCommands";
+export { executeCommands } from "./grid/commandExecutor";
+export type { CommandExecutionResult } from "./grid/commandExecutor";
+export {
+  buildDatasetSchema,
+  inferColumnType,
+  resolveSchemaColumn,
+  toGridColumns,
+} from "./grid/columnManager";
+export type {
+  GridSchemaColumn as EngineGridSchemaColumn,
+  GridColumnType,
+  GridColumnDefinition,
+} from "./grid/columnManager";
+
+export {
+  createDefaultProviderManager,
+  createHttpProvider,
+  ProviderManager,
+} from "./ai/providerManager";
+export {
+  isContinuationPrompt,
+  resolveContinuationFromScope,
+} from "./ai/queryScope";
+export type {
+  AIProviderName,
+  AIProvider as AnalyticsAIProvider,
+  AIQueryRequest,
+  ConversationMessage,
+} from "./ai/providerManager";
+export type { QueryScopeValue } from "./ai/queryScope";
+export { createOpenAIProvider } from "./ai/openaiProvider";
+export { createGroqProvider } from "./ai/groqProvider";
+export { createGeminiProvider } from "./ai/geminiProvider";
+export { createHuggingFaceProvider } from "./ai/huggingfaceProvider";
+export { buildAIQueryRequest, buildQuerySystemPrompt } from "./ai/promptBuilder";
+export {
+  translateAIResponse,
+  toGridCommands,
+} from "./ai/queryTranslator";
+export type { TranslatedAIQuery, ChartIntent } from "./ai/queryTranslator";
+export { validateAIResponse } from "./ai/responseValidator";
+export type {
+  ValidatedAIResponse,
+  SupportedChartType,
+} from "./ai/responseValidator";
+
+export { createAIQueryPlugin } from "./plugins/aiQueryPlugin";
+export type {
+  AIQueryPlugin,
+  AIQueryPluginOptions,
+  AIQueryPluginResult,
+  QueryScope,
+  QueryHistoryItem as AIQueryHistoryItem,
+} from "./plugins/aiQueryPlugin";
+export { createNLQPlugin, parseNLQPrompt } from "./plugins/nlqPlugin";
+export type { NLQParseContext, NLQParseResult, NLQPlugin } from "./plugins/nlqPlugin";
+export { createInsightsPlugin } from "./plugins/insightsPlugin";
+export type { InsightsPlugin, InsightsPluginOptions } from "./plugins/insightsPlugin";
+export { createChartPlugin } from "./plugins/chartPlugin";
+export type { ChartPlugin, ChartPluginOptions } from "./plugins/chartPlugin";
+
+export { generateChartConfig, generateChartFromCommands } from "./charts/chartGenerator";
+export type {
+  ChartConfig,
+  ChartType,
+  ChartGenerationInput,
+} from "./charts/chartGenerator";
+export { ChartRenderer } from "./charts/chartRenderer";
+export type { ChartRendererProps } from "./charts/chartRenderer";
+
+export { generateInsights } from "./insights/insightEngine";
+export type { InsightReport } from "./insights/insightEngine";
+export { detectAnomalies } from "./insights/anomalyDetector";
+export type { Anomaly, AnomalyType } from "./insights/anomalyDetector";
+export { explainDataset } from "./insights/explainDataset";
+export type {
+  DatasetExplanation,
+  ColumnExplanation,
+} from "./insights/explainDataset";
+
 // ─── Legacy aliases (backward compatible) ────────────────────────────────────
 export { default as AdvancedTable } from "./components/advancedTable";
 export type {

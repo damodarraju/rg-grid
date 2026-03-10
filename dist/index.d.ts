@@ -33,18 +33,18 @@ type PromptResult = {
     feedback: string[];
 };
 type GridSchemaColumnType$1 = "string" | "number" | "boolean" | "date" | "unknown";
-type GridSchemaColumn$1 = {
+type GridSchemaColumn$2 = {
     key: string;
     type: GridSchemaColumnType$1;
 };
 type GridSchema$1 = {
-    columns: GridSchemaColumn$1[];
+    columns: GridSchemaColumn$2[];
 };
 type Rule$1 = {
     pattern: RegExp;
     parse: (match: RegExpMatchArray, schema: GridSchema$1) => GridAction$1[];
 };
-type AIProvider$1 = {
+type AIProvider$2 = {
     interpret: (prompt: string, schema: GridSchema$1) => Promise<PromptResult>;
 };
 type PromptInterpreter = (prompt: string, schema: GridSchema$1) => PromptResult | null;
@@ -439,7 +439,7 @@ type WorkflowFeaturePluginOptions<T> = {
 declare const useWorkflowFeaturePlugin: <T>({ workflow, onStateChange, getValue, }: WorkflowFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
 type AIPromptPluginOptions<T> = {
-    provider?: AIProvider$1;
+    provider?: AIProvider$2;
     parser?: PromptInterpreter;
     placeholder?: string;
     suggestions?: string[];
@@ -480,19 +480,19 @@ type AIResponse = {
     actions: GridAction[];
 };
 type GridSchemaColumnType = "string" | "number" | "boolean" | "date" | "unknown";
-type GridSchemaColumn = {
+type GridSchemaColumn$1 = {
     key: string;
     type: GridSchemaColumnType;
 };
 type GridSchema = {
-    columns: GridSchemaColumn[];
+    columns: GridSchemaColumn$1[];
 };
 type AIProviderRequest = {
     systemPrompt: string;
     userPrompt: string;
     schema: GridSchema;
 };
-type AIProvider = {
+type AIProvider$1 = {
     name?: string;
     complete: (request: AIProviderRequest) => Promise<string | AIResponse>;
 };
@@ -530,12 +530,12 @@ type CreateAIProviderFromEnvOptions = {
     modelByProvider?: Partial<Record<SupportedAIProvider, string>>;
     fetchImpl?: typeof fetch;
 };
-declare const openAIProvider: (options?: OpenAIProviderOptions) => AIProvider;
-declare const groqProvider: (options?: GroqProviderOptions) => AIProvider;
-declare const geminiProvider: (options?: GeminiProviderOptions) => AIProvider;
-declare const huggingFaceProvider: (options?: HuggingFaceProviderOptions) => AIProvider;
+declare const openAIProvider: (options?: OpenAIProviderOptions) => AIProvider$1;
+declare const groqProvider: (options?: GroqProviderOptions) => AIProvider$1;
+declare const geminiProvider: (options?: GeminiProviderOptions) => AIProvider$1;
+declare const huggingFaceProvider: (options?: HuggingFaceProviderOptions) => AIProvider$1;
 declare const resolveAIProviderFromEnv: (options?: Pick<CreateAIProviderFromEnvOptions, "provider" | "providerEnvVar">) => SupportedAIProvider;
-declare const createAIProviderFromEnv: (options?: CreateAIProviderFromEnvOptions) => AIProvider;
+declare const createAIProviderFromEnv: (options?: CreateAIProviderFromEnvOptions) => AIProvider$1;
 
 type AIPromptBarProps = {
     onSubmitPrompt: (prompt: string) => Promise<PromptResult>;
@@ -566,4 +566,439 @@ type PromptRuleAccumulator = {
 };
 declare const createPromptRuleContext: (prompt: string, schema: GridSchema$1) => PromptRuleContext;
 
-export { type AIAggregateAction, type AIFilterAction$1 as AIFilterAction, type AIGroupAction$1 as AIGroupAction, type AILimitAction$1 as AILimitAction, AIPromptBar, type AIPromptPluginApi, type AIPromptPluginOptions, type AIProvider$1 as AIProvider, type AIProviderRequest, type AIResponse$1 as AIResponse, type AISortAction$1 as AISortAction, AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, type CreateAIProviderFromEnvOptions, DEFAULT_PROMPT_RULES, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GeminiProviderOptions, type GridAction$1 as GridAction, type GridApi, type GridContext, type GridFilterOperator$1 as GridFilterOperator, type GridPlugin, type GridPluginHooks, type GridRulesState, type GridSchema$1 as GridSchema, type GridSchemaColumn$1 as GridSchemaColumn, type GridSchemaColumnType$1 as GridSchemaColumnType, type GroqProviderOptions, type HuggingFaceProviderOptions, type LegacyGridPlugin, type Rule$1 as NLQRule, type OpenAIProviderOptions, type PromptInterpreter, type PromptResult, type PromptRule, type PromptRuleAccumulator, type PromptRuleContext, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type SupportedAIProvider, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, aiPromptPlugin, buildFeedbackFromActions, createAIProviderFromEnv, createPromptRuleContext, geminiProvider, groqProvider, huggingFaceProvider, openAIProvider, parsePrompt, resolveAIProviderFromEnv, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin, validatePromptResult };
+type GridRow$1 = Record<string, unknown>;
+type GridColumnType = "string" | "number" | "boolean" | "date" | "unknown";
+type GridSchemaColumn = {
+    name: string;
+    type: GridColumnType;
+};
+type GridColumnDefinition<T extends GridRow$1 = GridRow$1> = {
+    key: keyof T | string;
+    label: string;
+    sortable?: boolean;
+    filterable?: boolean;
+    groupable?: boolean;
+    aggregatable?: boolean;
+    resizable?: boolean;
+    width?: number;
+    minWidth?: number;
+    maxWidth?: number;
+    align?: "left" | "center" | "right";
+    formatter?: (value: unknown, row: T) => string;
+};
+type ColumnWidthState = Record<string, number>;
+declare const inferColumnType: <T extends GridRow$1>(rows: T[], column: string) => GridColumnType;
+declare const buildDatasetSchema: <T extends GridRow$1>(rows: T[], columns?: GridColumnDefinition<T>[]) => GridSchemaColumn[];
+declare const resolveSchemaColumn: (input: string, schema: GridSchemaColumn[]) => string | null;
+declare const toGridColumns: <T extends GridRow$1>(schema: GridSchemaColumn[]) => GridColumnDefinition<T>[];
+
+type AIProviderName = "openai" | "groq" | "gemini" | "huggingface";
+type ConversationRole = "user" | "assistant";
+type ConversationMessage = {
+    role: ConversationRole;
+    content: string;
+};
+type AIQueryRequest = {
+    systemPrompt: string;
+    userPrompt: string;
+    schema: GridSchemaColumn[];
+    history?: ConversationMessage[];
+};
+type AIProvider = {
+    name: AIProviderName;
+    complete: (request: AIQueryRequest) => Promise<string>;
+};
+type ProviderManagerOptions = {
+    providers?: AIProvider[];
+    activeProvider?: AIProviderName;
+};
+declare const createHttpProvider: (provider: AIProviderName, endpoint?: string, fetchImpl?: typeof fetch) => AIProvider;
+declare class ProviderManager {
+    private providers;
+    private activeProvider;
+    constructor(options?: ProviderManagerOptions);
+    register(provider: AIProvider): void;
+    setActiveProvider(provider: AIProviderName): void;
+    getActiveProvider(): AIProviderName;
+    listProviders(): AIProviderName[];
+    complete(request: AIQueryRequest, providerOverride?: AIProviderName): Promise<string>;
+}
+declare const createDefaultProviderManager: (endpoint?: string) => ProviderManager;
+
+type QueryMode = "nlq" | "ai";
+type PromptScope = "auto" | "fresh" | "continue";
+type QueryHistoryEntry = {
+    id: string;
+    prompt: string;
+    mode: QueryMode;
+    scope?: PromptScope;
+    provider?: AIProviderName;
+    timestamp: string;
+};
+type AiQueryInputProps = {
+    loading?: boolean;
+    defaultMode?: QueryMode;
+    defaultScope?: PromptScope;
+    provider?: AIProviderName;
+    providers?: AIProviderName[];
+    placeholder?: string;
+    history?: QueryHistoryEntry[];
+    suggestions?: string[];
+    onSubmit: (payload: {
+        prompt: string;
+        mode: QueryMode;
+        scope: PromptScope;
+        provider: AIProviderName;
+    }) => Promise<void> | void;
+};
+declare const AiQueryInput: React.FC<AiQueryInputProps>;
+
+type GridCommand = {
+    type: "sort";
+    column: string;
+    direction: "asc" | "desc";
+} | {
+    type: "filter";
+    column: string;
+    operator: string;
+    value: unknown;
+} | {
+    type: "group";
+    column: string;
+} | {
+    type: "aggregate";
+    column: string;
+    fn: "sum" | "avg" | "count";
+} | {
+    type: "limit";
+    value: number;
+};
+type GridCommandBatch = GridCommand[];
+
+type GridRow = Record<string, unknown>;
+
+type GridExecutionSummary = {
+    totalRows: number;
+    filteredRows: number;
+    groupedBy?: string;
+    aggregates?: Record<string, number>;
+};
+type CommandExecutionResult = {
+    rows: GridRow[];
+    commands: GridCommand[];
+    errors: string[];
+    summary: GridExecutionSummary;
+};
+declare const executeCommands: (sourceRows: GridRow[], commands: GridCommand[], schema: GridSchemaColumn[]) => CommandExecutionResult;
+
+type GridEngineSnapshot = {
+    schema: GridSchemaColumn[];
+    columns: GridColumnDefinition<any>[];
+    rawRows: GridRow$1[];
+    rows: GridRow$1[];
+    pagedRows: GridRow$1[];
+    commands: GridCommand[];
+    page: number;
+    pageSize: number;
+    totalPages: number;
+    selectedRowIds: Array<string | number>;
+    columnWidths: ColumnWidthState;
+    errors: string[];
+    summary: CommandExecutionResult["summary"];
+};
+type GridEnginePlugin = {
+    name: string;
+    beforeExecute?: (commands: GridCommandBatch, snapshot: GridEngineSnapshot) => GridCommandBatch;
+    afterExecute?: (result: CommandExecutionResult, snapshot: GridEngineSnapshot) => void;
+};
+type CoreEngineOptions<T extends GridRow$1> = {
+    rows: T[];
+    columns?: GridColumnDefinition<T>[];
+    pageSize?: number;
+    plugins?: GridEnginePlugin[];
+};
+declare class CoreEngine<T extends GridRow$1> {
+    private rawRows;
+    private processedRows;
+    private schema;
+    private columns;
+    private commands;
+    private plugins;
+    private page;
+    private pageSize;
+    private selectedRowIds;
+    private columnWidths;
+    private lastErrors;
+    private lastSummary;
+    constructor(options: CoreEngineOptions<T>);
+    registerPlugin(plugin: GridEnginePlugin): void;
+    setPlugins(plugins: GridEnginePlugin[]): void;
+    getPlugins(): GridEnginePlugin[];
+    setRows(rows: T[]): GridEngineSnapshot;
+    setColumns(columns: GridColumnDefinition<T>[]): GridEngineSnapshot;
+    setPage(page: number): GridEngineSnapshot;
+    setPageSize(pageSize: number): GridEngineSnapshot;
+    sort(column: string, direction: "asc" | "desc"): GridEngineSnapshot;
+    filter(column: string, operator: string, value: unknown): GridEngineSnapshot;
+    groupBy(column: string): GridEngineSnapshot;
+    aggregate(column: string, type: "sum" | "avg" | "count"): GridEngineSnapshot;
+    limit(value: number): GridEngineSnapshot;
+    execute(commands: GridCommandBatch, mode?: "replace" | "append"): GridEngineSnapshot;
+    clearCommands(): GridEngineSnapshot;
+    getSchema(): GridSchemaColumn[];
+    getCommands(): GridCommand[];
+    getRows(): GridRow$1[];
+    getPagedRows(): GridRow$1[];
+    getTotalPages(): number;
+    toggleRowSelection(rowId: string | number): GridEngineSnapshot;
+    clearSelection(): GridEngineSnapshot;
+    resizeColumn(columnKey: string, nextWidth: number): GridEngineSnapshot;
+    getSnapshot(): GridEngineSnapshot;
+}
+declare const createCoreEngine: <T extends GridRow$1>(options: CoreEngineOptions<T>) => CoreEngine<T>;
+
+type ChartType = "bar" | "line" | "pie" | "area";
+type ChartConfig = {
+    type: ChartType;
+    title: string;
+    data: GridRow[];
+    xKey: string;
+    yKey: string;
+};
+type ChartGenerationInput = {
+    chart?: ChartType;
+    groupBy?: string;
+    metric?: string;
+};
+declare const generateChartConfig: (rows: GridRow[], schema: GridSchemaColumn[], input: ChartGenerationInput) => ChartConfig | null;
+declare const generateChartFromCommands: (rows: GridRow[], commands: GridCommand[], schema: GridSchemaColumn[], preferredType?: ChartType) => ChartConfig | null;
+
+type AnomalyType = "spike" | "drop" | "outlier";
+type Anomaly = {
+    column: string;
+    rowIndex: number;
+    value: number;
+    zScore: number;
+    type: AnomalyType;
+    message: string;
+    row: GridRow;
+};
+type DetectAnomaliesOptions = {
+    zScoreThreshold?: number;
+    deltaThreshold?: number;
+    columns?: string[];
+};
+declare const detectAnomalies: (rows: GridRow[], options?: DetectAnomaliesOptions) => Anomaly[];
+
+type ColumnExplanation = {
+    column: string;
+    type: GridSchemaColumn["type"];
+    summary: string;
+};
+type DatasetExplanation = {
+    overview: string[];
+    columns: ColumnExplanation[];
+};
+declare const explainDataset: (rows: GridRow[], schema: GridSchemaColumn[]) => DatasetExplanation;
+
+type InsightReport = {
+    insights: string[];
+    anomalies: Anomaly[];
+    explanation: DatasetExplanation;
+};
+declare const generateInsights: (rows: GridRow[], schema: GridSchemaColumn[]) => InsightReport;
+
+type RGGridProps = {
+    data: GridRow$1[];
+    columns?: GridColumnDefinition[];
+    title?: string;
+    defaultPageSize?: number;
+    defaultQueryMode?: QueryMode;
+    defaultPromptScope?: PromptScope;
+    showQueryInput?: boolean;
+    showInsights?: boolean;
+    showCharts?: boolean;
+    useGroupTree?: boolean;
+    defaultProvider?: AIProviderName;
+    promptSuggestions?: string[];
+    enginePlugins?: GridEnginePlugin[];
+    onSnapshotChange?: (snapshot: GridEngineSnapshot) => void;
+    onQueryHistoryChange?: (history: QueryHistoryEntry[]) => void;
+    onChartChange?: (chart: ChartConfig | null) => void;
+    onInsightsChange?: (insights: InsightReport | null) => void;
+};
+type RGGridApi = {
+    sort: (column: string, direction: "asc" | "desc") => void;
+    filter: (column: string, operator: string, value: unknown) => void;
+    groupBy: (column: string) => void;
+    aggregate: (column: string, type: "sum" | "avg" | "count") => void;
+    limit: (value: number) => void;
+    execute: (commands: GridCommand[]) => void;
+    append: (commands: GridCommand[]) => void;
+    runNLQ: (prompt: string, scope?: PromptScope) => GridCommand[];
+    runAIQuery: (prompt: string, provider?: AIProviderName, scope?: PromptScope) => Promise<GridCommand[]>;
+    setAIProvider: (provider: AIProviderName) => void;
+    clearCommands: () => void;
+    clearHistory: () => void;
+    generateChart: (preferredType?: ChartType) => ChartConfig | null;
+    runInsights: () => InsightReport;
+    getChart: () => ChartConfig | null;
+    getInsights: () => InsightReport | null;
+    getQueryHistory: () => QueryHistoryEntry[];
+    getSnapshot: () => GridEngineSnapshot;
+};
+declare const RGGrid: React.ForwardRefExoticComponent<RGGridProps & React.RefAttributes<RGGridApi>>;
+
+type InsightsPanelProps = {
+    report: InsightReport | null;
+    title?: string;
+};
+declare const InsightsPanel: React.FC<InsightsPanelProps>;
+
+type QueryScopeValue = "auto" | "fresh" | "continue";
+declare const isContinuationPrompt: (prompt: string) => boolean;
+declare const resolveContinuationFromScope: (scope: QueryScopeValue, prompt: string) => boolean;
+
+declare const createOpenAIProvider: (endpoint?: string, fetchImpl?: typeof fetch) => AIProvider;
+
+declare const createGroqProvider: (endpoint?: string, fetchImpl?: typeof fetch) => AIProvider;
+
+declare const createGeminiProvider: (endpoint?: string, fetchImpl?: typeof fetch) => AIProvider;
+
+declare const createHuggingFaceProvider: (endpoint?: string, fetchImpl?: typeof fetch) => AIProvider;
+
+declare const buildQuerySystemPrompt: (schema: GridSchemaColumn[]) => string;
+type BuildQueryRequestInput = {
+    prompt: string;
+    schema: GridSchemaColumn[];
+    history?: ConversationMessage[];
+};
+declare const buildAIQueryRequest: (input: BuildQueryRequestInput) => AIQueryRequest;
+
+type SupportedChartType = "bar" | "line" | "pie" | "area";
+type ParsedAggregate = {
+    fn: "sum" | "avg" | "count";
+    column: string;
+};
+type ValidatedAIResponse = {
+    filters: Array<{
+        column: string;
+        operator: string;
+        value: unknown;
+    }>;
+    groupBy: string | null;
+    aggregate: ParsedAggregate | null;
+    sort: {
+        column: string;
+        direction: "asc" | "desc";
+    } | null;
+    limit: number | null;
+    chart: SupportedChartType | null;
+    insightHint: string | null;
+    errors: string[];
+};
+declare const validateAIResponse: (raw: unknown, schema: GridSchemaColumn[]) => ValidatedAIResponse;
+
+type ChartIntent$1 = {
+    chart: SupportedChartType;
+    groupBy?: string;
+    metric?: string;
+};
+type TranslatedAIQuery = {
+    commands: GridCommand[];
+    chart: ChartIntent$1 | null;
+    insightHint: string | null;
+    errors: string[];
+};
+declare const toGridCommands: (response: ValidatedAIResponse) => GridCommand[];
+declare const translateAIResponse: (raw: unknown, schema: GridSchemaColumn[]) => TranslatedAIQuery;
+
+type QueryScope = "auto" | "fresh" | "continue";
+type QueryHistoryItem = {
+    id: string;
+    prompt: string;
+    provider: AIProviderName;
+    scope: QueryScope;
+    rawResponse: string;
+    commands: GridCommand[];
+    chart: ChartIntent$1 | null;
+    timestamp: string;
+    errors: string[];
+};
+type AIQueryPluginResult = {
+    commands: GridCommand[];
+    chart: ChartIntent$1 | null;
+    insightHint: string | null;
+    errors: string[];
+    historyItem: QueryHistoryItem;
+};
+type AIQueryPluginOptions = {
+    schema: GridSchemaColumn[];
+    providerManager?: ProviderManager;
+    executeCommands: (commands: GridCommandBatch, context?: {
+        chart: ChartIntent$1 | null;
+        insightHint: string | null;
+    }) => void;
+    getCurrentCommands?: () => GridCommandBatch;
+    maxHistory?: number;
+};
+type AIQueryPlugin = {
+    name: "aiQueryPlugin";
+    runPrompt: (prompt: string, provider?: AIProviderName, scope?: QueryScope) => Promise<AIQueryPluginResult>;
+    setProvider: (provider: AIProviderName) => void;
+    getProvider: () => AIProviderName;
+    getHistory: () => QueryHistoryItem[];
+    clearHistory: () => void;
+};
+declare const createAIQueryPlugin: (options: AIQueryPluginOptions) => AIQueryPlugin;
+
+type NLQParseContext = {
+    schema: GridSchemaColumn[];
+    previousCommands?: GridCommandBatch;
+};
+type NLQParseResult = {
+    commands: GridCommand[];
+    matchedRules: string[];
+};
+declare const parseNLQPrompt: (prompt: string, context: NLQParseContext) => NLQParseResult;
+type NLQPlugin = {
+    name: "nlqPlugin";
+    parse: (prompt: string, context: NLQParseContext) => NLQParseResult;
+};
+declare const createNLQPlugin: () => NLQPlugin;
+
+type InsightsPluginOptions = {
+    schema: GridSchemaColumn[];
+    onInsights?: (report: InsightReport) => void;
+};
+type InsightsPlugin = {
+    name: "insightsPlugin";
+    analyze: (rows: GridRow[]) => InsightReport;
+    getLastReport: () => InsightReport | null;
+};
+declare const createInsightsPlugin: (options: InsightsPluginOptions) => InsightsPlugin;
+
+type ChartPluginOptions = {
+    schema: GridSchemaColumn[];
+    onChart?: (chart: ChartConfig | null) => void;
+};
+type ChartIntent = {
+    chart: ChartType;
+    groupBy?: string;
+    metric?: string;
+};
+type ChartPlugin = {
+    name: "chartPlugin";
+    createFromCommands: (rows: GridRow[], commands: GridCommand[], preferredType?: ChartType) => ChartConfig | null;
+    createFromIntent: (rows: GridRow[], intent: ChartIntent) => ChartConfig | null;
+    getLastChart: () => ChartConfig | null;
+};
+declare const createChartPlugin: (options: ChartPluginOptions) => ChartPlugin;
+
+type ChartRendererProps = {
+    config: ChartConfig | null;
+    height?: number;
+};
+declare const ChartRenderer: React.FC<ChartRendererProps>;
+
+export { type AIAggregateAction, type AIFilterAction$1 as AIFilterAction, type AIGroupAction$1 as AIGroupAction, type AILimitAction$1 as AILimitAction, AIPromptBar, type AIPromptPluginApi, type AIPromptPluginOptions, type AIProvider$2 as AIProvider, type AIProviderName, type AIProviderRequest, type QueryHistoryItem as AIQueryHistoryItem, type AIQueryPlugin, type AIQueryPluginOptions, type AIQueryPluginResult, type AIQueryRequest, type AIResponse$1 as AIResponse, type AISortAction$1 as AISortAction, AdvancedTable, type AdvancedTableProps, AiQueryInput, type AiQueryInputProps, type AIProvider as AnalyticsAIProvider, RGGrid as AnalyticsRGGrid, type RGGridProps as AnalyticsRGGridProps, type Anomaly, type AnomalyType, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type ChartConfig, type ChartGenerationInput, type ChartIntent$1 as ChartIntent, type ChartPlugin, type ChartPluginOptions, ChartRenderer, type ChartRendererProps, type ChartType, type Column, type ColumnExplanation, type CommandExecutionResult, type ConversationMessage, CoreEngine, type CoreEngineOptions, type CoreRow, type CreateAIProviderFromEnvOptions, DEFAULT_PROMPT_RULES, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, type DatasetExplanation, type GridSchemaColumn as EngineGridSchemaColumn, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GeminiProviderOptions, type GridAction$1 as GridAction, type GridApi, type GridColumnDefinition, type GridColumnType, type GridCommand, type GridCommandBatch, type GridContext, type GridEnginePlugin, type GridEngineSnapshot, type GridFilterOperator$1 as GridFilterOperator, type GridPlugin, type GridPluginHooks, type GridRulesState, type GridSchema$1 as GridSchema, type GridSchemaColumn$2 as GridSchemaColumn, type GridSchemaColumnType$1 as GridSchemaColumnType, type GroqProviderOptions, type HuggingFaceProviderOptions, type InsightReport, InsightsPanel, type InsightsPanelProps, type InsightsPlugin, type InsightsPluginOptions, type LegacyGridPlugin, type NLQParseContext, type NLQParseResult, type NLQPlugin, type Rule$1 as NLQRule, type OpenAIProviderOptions, type PromptInterpreter, type PromptResult, type PromptRule, type PromptRuleAccumulator, type PromptRuleContext, type PromptScope, ProviderManager, type QueryHistoryEntry, type QueryMode, type QueryScope, type QueryScopeValue, AdvancedTable as RGGrid, type RGGridApi, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type SupportedAIProvider, type SupportedChartType, type TranslatedAIQuery, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ValidatedAIResponse, type ViewRow, type WorkflowApi, type WorkflowConfig, aiPromptPlugin, buildAIQueryRequest, buildDatasetSchema, buildFeedbackFromActions, buildQuerySystemPrompt, createAIProviderFromEnv, createAIQueryPlugin, createChartPlugin, createCoreEngine, createDefaultProviderManager, createGeminiProvider, createGroqProvider, createHttpProvider, createHuggingFaceProvider, createInsightsPlugin, createNLQPlugin, createOpenAIProvider, createPromptRuleContext, detectAnomalies, executeCommands, explainDataset, geminiProvider, generateChartConfig, generateChartFromCommands, generateInsights, groqProvider, huggingFaceProvider, inferColumnType, isContinuationPrompt, openAIProvider, parseNLQPrompt, parsePrompt, resolveAIProviderFromEnv, resolveContinuationFromScope, resolveSchemaColumn, sortFeaturePlugins, toGridColumns, toGridCommands, translateAIResponse, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin, validateAIResponse, validatePromptResult };
