@@ -199,6 +199,16 @@ export class CoreEngine<T extends GridRow> {
     );
   }
 
+  search(query: string, columns?: string[]): GridEngineSnapshot {
+    const trimmed = query.trim();
+    const nextCommands = replaceCommandByType(this.commands, {
+      type: "search",
+      query: trimmed,
+      ...(Array.isArray(columns) && columns.length > 0 ? { columns } : {}),
+    });
+    return this.execute(nextCommands, "replace");
+  }
+
   execute(commands: GridCommandBatch, mode: "replace" | "append" = "replace"): GridEngineSnapshot {
     const nextCommands = mode === "append" ? [...this.commands, ...commands] : [...commands];
 

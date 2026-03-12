@@ -2,6 +2,12 @@ import Link from "next/link";
 
 const DEMOS = [
   {
+    href: "/demo/ask-your-data",
+    title: "Ask Your Data (Light)",
+    description:
+      "Light-mode demo with Ask-your-data search, model + scope controls, and 500-row dataset actions (charts, explain, insights).",
+  },
+  {
     href: "/demo/ai-query",
     title: "AI Query Demo",
     description:
@@ -9,9 +15,9 @@ const DEMOS = [
   },
   {
     href: "/demo/nlq-query",
-    title: "NLQ Demo",
+    title: "Search + AI Toggle",
     description:
-      "Deterministic natural-language parser that converts prompts into GridCommand operations.",
+      "Single query bar that switches between global search and AI analytics queries.",
   },
   {
     href: "/demo/insights",

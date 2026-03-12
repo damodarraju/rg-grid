@@ -7,7 +7,7 @@ const sortCommands = (
   const filterCommands: Array<Extract<GridCommand, { type: "filter" }>> = [];
   const aggregateByKey = new Map<string, Extract<GridCommand, { type: "aggregate" }>>();
 
-  let groupCommand: Extract<GridCommand, { type: "group" }> | null = null;
+  const groupCommands: Array<Extract<GridCommand, { type: "group" }>> = [];
   let sortCommand: Extract<GridCommand, { type: "sort" }> | null = null;
   let limitCommand: Extract<GridCommand, { type: "limit" }> | null = null;
 
@@ -32,7 +32,14 @@ const sortCommands = (
     }
 
     if (command.type === "group") {
-      groupCommand = command;
+      const existingIndex = groupCommands.findIndex(
+        (existing) =>
+          existing.column.toLowerCase() === command.column.toLowerCase(),
+      );
+      if (existingIndex >= 0) {
+        groupCommands.splice(existingIndex, 1);
+      }
+      groupCommands.push(command);
       return;
     }
 
@@ -48,7 +55,7 @@ const sortCommands = (
 
   const normalized: GridCommand[] = [];
   normalized.push(...filterCommands);
-  if (groupCommand) normalized.push(groupCommand);
+  normalized.push(...groupCommands);
   normalized.push(...aggregateByKey.values());
   if (sortCommand) normalized.push(sortCommand);
   if (limitCommand) normalized.push(limitCommand);

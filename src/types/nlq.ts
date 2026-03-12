@@ -86,15 +86,14 @@ export type AIAggregateAction = AggregateGridAction;
 export type AIResponse = PromptResult;
 
 export const DEFAULT_AI_PROMPT_SUGGESTIONS = [
-  "Show top customers by revenue",
-  "Customers from Germany",
-  "Sort by highest revenue",
-  "Group revenue by country",
-  "Group by country then customer",
-  "Revenue > 10000",
-  "Orders < 5",
-  "Total revenue by country",
+  "Top 10 rows by <metric>",
+  "Sort by <metric> desc",
+  "Total <metric> by <dimension>",
+  "Average <metric> by <dimension>",
+  "Group <metric> by <dimension> then <dimension>",
+  "<metric> > 1000",
+  "Group by <dimension> then <dimension>",
+  "Show 20",
 ];
 
 export const DEFAULT_AI_PROMPT_EXAMPLES = DEFAULT_AI_PROMPT_SUGGESTIONS;
-

@@ -201,6 +201,14 @@ const toInt = (value: string | undefined, fallback: number): number => {
   return Math.floor(parsed);
 };
 
+const LIMIT_RULE: Rule = {
+  pattern: /\b(?:show|limit|take)\s+(\d+)\b/i,
+  parse: (match) => {
+    const count = toInt(match[1], 20);
+    return [{ type: "limit", count }];
+  },
+};
+
 const cleanValue = (value: string): string => {
   return value
     .trim()
@@ -419,6 +427,7 @@ const AVERAGE_BY_RULE: Rule = {
 
 export const DEFAULT_PROMPT_RULES: Rule[] = [
   TOP_N_RULE,
+  LIMIT_RULE,
   GROUP_MEASURE_RULE,
   TOTAL_BY_RULE,
   AVERAGE_BY_RULE,

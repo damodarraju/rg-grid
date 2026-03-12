@@ -88,14 +88,14 @@ const mergeStableBucketColumns = (
 const applyGroupingAndAggregation = (
   rows: GridRow[],
   schema: GridSchemaColumn[],
-  groupCommand: Extract<GridCommand, { type: "group" }> | undefined,
+  groupCommands: Array<Extract<GridCommand, { type: "group" }>>,
   aggregateCommands: Array<Extract<GridCommand, { type: "aggregate" }>>,
 ): { rows: GridRow[]; groupedBy?: string; aggregates?: Record<string, number> } => {
-  if (!groupCommand && aggregateCommands.length === 0) {
+  if (groupCommands.length === 0 && aggregateCommands.length === 0) {
     return { rows };
   }
 
-  if (!groupCommand && aggregateCommands.length > 0) {
+  if (groupCommands.length === 0 && aggregateCommands.length > 0) {
     const aggregateRow: GridRow = {};
     const aggregates: Record<string, number> = {};
 
@@ -115,30 +115,75 @@ const applyGroupingAndAggregation = (
     };
   }
 
-  const grouped = groupRows(rows, groupCommand!.column);
+  const groupColumns = (() => {
+    const seen = new Set<string>();
+    const columns: string[] = [];
+
+    groupCommands.forEach((command) => {
+      const key = command.column.trim().toLowerCase();
+      if (!key) return;
+      if (seen.has(key)) return;
+      seen.add(key);
+      columns.push(command.column);
+    });
+
+    return columns;
+  })();
+
   const groupedRows: GridRow[] = [];
   const aggregates: Record<string, number> = {};
 
-  grouped.forEach((bucketRows, groupValue) => {
-    const groupedRow: GridRow = {
-      [groupCommand!.column]: groupValue,
-      count: bucketRows.length,
-    };
+  const collectGroupedRows = (
+    bucketRows: GridRow[],
+    remainingColumns: string[],
+    groupValues: Record<string, string>,
+  ) => {
+    if (remainingColumns.length === 0) {
+      const groupedRow: GridRow = {
+        ...groupValues,
+        count: bucketRows.length,
+      };
 
-    mergeStableBucketColumns(groupedRow, bucketRows, groupCommand!.column, schema);
+      const groupColumnSet = new Set(Object.keys(groupValues));
+      mergeStableBucketColumns(
+        groupedRow,
+        bucketRows,
+        // Backward-compatible: mergeStableBucketColumns expects a single group column
+        // name to exclude. We extend exclusion by pre-populating `groupedRow` with
+        // all group columns, so it won't overwrite them; pass the last group column
+        // to preserve previous behavior for that column.
+        remainingColumns[0] ?? groupColumns[groupColumns.length - 1] ?? "",
+        schema,
+      );
 
-    aggregateCommands.forEach((command) => {
-      const metricValue = aggregateValues(bucketRows, command.column, command.fn);
-      const metricKey = `${command.fn}_${command.column}`;
-      groupedRow[metricKey] = metricValue;
+      aggregateCommands.forEach((command) => {
+        const metricValue = aggregateValues(bucketRows, command.column, command.fn);
+        const metricKey = `${command.fn}_${command.column}`;
+        groupedRow[metricKey] = metricValue;
 
-      if (!Object.prototype.hasOwnProperty.call(groupedRow, command.column)) {
-        groupedRow[command.column] = metricValue;
-      }
+        if (
+          !groupColumnSet.has(command.column) &&
+          !Object.prototype.hasOwnProperty.call(groupedRow, command.column)
+        ) {
+          groupedRow[command.column] = metricValue;
+        }
+      });
+
+      groupedRows.push(groupedRow);
+      return;
+    }
+
+    const [column, ...rest] = remainingColumns;
+    const nextGrouped = groupRows(bucketRows, column);
+    nextGrouped.forEach((childRows, groupValue) => {
+      collectGroupedRows(childRows, rest, {
+        ...groupValues,
+        [column]: groupValue,
+      });
     });
+  };
 
-    groupedRows.push(groupedRow);
-  });
+  collectGroupedRows(rows, groupColumns, {});
 
   aggregateCommands.forEach((command) => {
     const totalMetric = aggregateValues(rows, command.column, command.fn);
@@ -148,7 +193,7 @@ const applyGroupingAndAggregation = (
 
   return {
     rows: groupedRows,
-    groupedBy: groupCommand!.column,
+    groupedBy: groupColumns.length > 0 ? groupColumns.join(" → ") : undefined,
     aggregates: Object.keys(aggregates).length > 0 ? aggregates : undefined,
   };
 };
@@ -165,12 +210,13 @@ export const executeCommands = (
     (command): command is Extract<GridCommand, { type: "filter" }> =>
       command.type === "filter",
   );
-  const groupCommand = validCommands
-    .filter(
-      (command): command is Extract<GridCommand, { type: "group" }> =>
-        command.type === "group",
-    )
+  const searchCommand = validCommands
+    .filter((command): command is Extract<GridCommand, { type: "search" }> => command.type === "search")
     .at(-1);
+  const groupCommands = validCommands.filter(
+    (command): command is Extract<GridCommand, { type: "group" }> =>
+      command.type === "group",
+  );
   const aggregateCommands = validCommands.filter(
     (command): command is Extract<GridCommand, { type: "aggregate" }> =>
       command.type === "aggregate",
@@ -193,10 +239,46 @@ export const executeCommands = (
     );
   });
 
+  if (searchCommand && searchCommand.query.trim().length > 0) {
+    const query = searchCommand.query.trim();
+    const tokens = query
+      .split(/\s+/g)
+      .map((token) => token.trim().toLowerCase())
+      .filter(Boolean);
+
+    const columnsToSearch = (() => {
+      const candidates =
+        Array.isArray(searchCommand.columns) && searchCommand.columns.length > 0
+          ? searchCommand.columns
+          : schema.map((column) => column.name);
+
+      return candidates.filter((column) => {
+        const key = column.trim();
+        if (!key) return false;
+        if (key === "children") return false;
+        if (key.startsWith("__")) return false;
+        return true;
+      });
+    })();
+
+    filteredRows = filteredRows.filter((row) => {
+      if (tokens.length === 0) return true;
+
+      const haystack = columnsToSearch
+        .map((column) => readCellValue(row, column))
+        .filter((value) => value !== null && value !== undefined)
+        .map((value) => (value instanceof Date ? value.toISOString() : String(value)))
+        .join(" ")
+        .toLowerCase();
+
+      return tokens.every((token) => haystack.includes(token));
+    });
+  }
+
   const groupedResult = applyGroupingAndAggregation(
     filteredRows,
     schema,
-    groupCommand,
+    groupCommands,
     aggregateCommands,
   );
 

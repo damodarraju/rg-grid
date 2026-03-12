@@ -9,7 +9,7 @@ export type AiSuggestionsProps = {
 
 export const AiSuggestions: React.FC<AiSuggestionsProps> = ({
   suggestions,
-  title = "AI Suggestions",
+  title = "Quick prompts",
   loading = false,
   onSelect,
 }) => {

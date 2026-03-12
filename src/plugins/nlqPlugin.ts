@@ -12,11 +12,28 @@ import type { GridPlugin } from "../grid/pluginSystem";
 export type NLQParseContext = {
   schema: GridSchemaColumn[];
   previousCommands?: GridCommandBatch;
+  valueHints?: NLQValueHint[];
 };
 
 export type NLQParseResult = {
   commands: GridCommand[];
   matchedRules: string[];
+};
+
+export type NLQValueHint = {
+  column: string;
+  values: string[];
+};
+
+export type BuildNLQValueHintsOptions = {
+  /** Max number of rows to sample. Default: 200 */
+  sampleSize?: number;
+  /** Max values to retain per column. Default: 20 */
+  maxValuesPerColumn?: number;
+  /** Skip columns with too many distinct values in the sample. Default: 120 */
+  maxUniqueValues?: number;
+  /** Max number of columns to generate hints for. Default: 12 */
+  maxColumns?: number;
 };
 
 type AggregateFn = "sum" | "avg" | "count";
@@ -27,6 +44,140 @@ type ParsedAggregate = {
 };
 
 const normalize = (value: string): string => value.trim().toLowerCase();
+
+const normalizeForValueMatch = (value: string): string => {
+  const normalized = value
+    .toLowerCase()
+    .replace(/['"]/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return ` ${normalized} `;
+};
+
+const isNumericToken = (value: string): boolean => {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return /^-?\d+(?:\.\d+)?$/.test(trimmed);
+};
+
+const safeStringValue = (raw: unknown): string | null => {
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  if (text.length > 60) return null;
+  return text;
+};
+
+export const buildNLQValueHints = (
+  rows: Array<Record<string, unknown>>,
+  schema: GridSchemaColumn[],
+  options: BuildNLQValueHintsOptions = {},
+): NLQValueHint[] => {
+  const sampleSize = options.sampleSize ?? 200;
+  const maxValuesPerColumn = options.maxValuesPerColumn ?? 20;
+  const maxUniqueValues = options.maxUniqueValues ?? 120;
+  const maxColumns = options.maxColumns ?? 12;
+
+  const sample = rows.slice(0, Math.max(0, sampleSize));
+
+  const candidateColumns = schema.filter(
+    (column) => column.type !== "number" && column.type !== "boolean",
+  );
+
+  const hints: NLQValueHint[] = [];
+
+  candidateColumns.forEach((column) => {
+    const counts = new Map<string, number>();
+    let tooManyUnique = false;
+
+    sample.forEach((row) => {
+      const value = safeStringValue(row[column.name]);
+      if (!value) return;
+
+      counts.set(value, (counts.get(value) ?? 0) + 1);
+      if (counts.size > maxUniqueValues) {
+        tooManyUnique = true;
+      }
+    });
+
+    if (tooManyUnique || counts.size < 2) return;
+
+    const values = Array.from(counts.entries())
+      .sort((left, right) => right[1] - left[1])
+      .slice(0, maxValuesPerColumn)
+      .map(([value]) => value);
+
+    if (values.length < 2) return;
+
+    hints.push({
+      column: column.name,
+      values,
+    });
+  });
+
+  return hints.slice(0, maxColumns);
+};
+
+const splitIntoColumnPhrases = (phrase: string): string[] => {
+  const normalized = phrase
+    .replace(/[→➝⇢]/g, " then ")
+    .replace(/->|=>/g, " then ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!normalized) return [];
+
+  return normalized
+    .split(/\bthen\b|\band\b|,|&/gi)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) =>
+      part
+        .replace(/^(?:by|group(?:ed)?|and|then)\s+/i, "")
+        .replace(/\s+(?:by|group(?:ed)?|and|then)$/i, "")
+        .trim(),
+    )
+    .filter(Boolean);
+};
+
+const dedupeColumns = (columns: string[]): string[] => {
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  columns.forEach((column) => {
+    const key = normalize(column);
+    if (!key) return;
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(column);
+  });
+
+  return result;
+};
+
+const parseDimensionColumns = (
+  phrase: string,
+  schema: GridSchemaColumn[],
+): string[] => {
+  if (!phrase.trim()) return [];
+
+  const parts = splitIntoColumnPhrases(
+    phrase
+      .replace(/\b(show|plot|display|list|compare|where|with|for|only|sort|order|limit|top|bottom)\b.*$/i, "")
+      .trim(),
+  );
+
+  const resolved: string[] = [];
+  parts.forEach((part) => {
+    const lastBy = part.split(/\bby\b/i).at(-1)?.trim() ?? part;
+    const candidate = lastBy.replace(/[^a-z0-9_\s]/gi, " ").trim();
+    const column = findLikelyDimensionColumn(candidate, schema);
+    if (column) resolved.push(column);
+  });
+
+  return dedupeColumns(resolved);
+};
 
 const findColumnByPhrase = (
   phrase: string,
@@ -158,7 +309,6 @@ const parseTopBy = (
   const dimensionColumn = findLikelyDimensionColumn(dimensionPhrase, schema);
   const shouldGroup =
     Boolean(dimensionColumn) &&
-    normalize(dimensionColumn ?? "") !== "customer" &&
     (Boolean(parsedMetric) || normalize(dimensionColumn ?? "") !== normalize(metricColumn));
 
   if (shouldGroup && dimensionColumn) {
@@ -213,12 +363,17 @@ const parseMetricByDimension = (
   const dimensionPhrase = match[2];
   const parsedMetric = parseAggregateExpression(metricPhrase, schema);
   const metricColumn = parsedMetric?.column ?? findColumnByPhrase(metricPhrase, schema);
-  const dimensionColumn = findLikelyDimensionColumn(dimensionPhrase, schema);
+  const dimensionColumns = parseDimensionColumns(dimensionPhrase, schema);
 
-  if (!metricColumn || !dimensionColumn) return [];
+  if (!metricColumn || dimensionColumns.length === 0) return [];
+
+  const metricType = schema.find((column) => column.name === metricColumn)?.type ?? "unknown";
+  if (!parsedMetric && metricType !== "number") {
+    return [];
+  }
 
   return [
-    { type: "group", column: dimensionColumn },
+    ...dimensionColumns.map((column) => ({ type: "group" as const, column })),
     {
       type: "aggregate",
       column: metricColumn,
@@ -241,13 +396,18 @@ const parseSortRule = (prompt: string, schema: GridSchemaColumn[]): GridCommand[
 };
 
 const parseGroupRule = (prompt: string, schema: GridSchemaColumn[]): GridCommand[] => {
-  const match = prompt.match(/\bgroup(?:ed)?\s+by\s+([a-z0-9_\s]+)/i);
-  if (!match) return [];
+  const groupPattern =
+    /\bgroup(?:ed)?\s*(?:by)?\s+([a-z0-9_().,\-\s→>]+?)(?=(?:\bgroup\b|\bshow\b|\bplot\b|\bdisplay\b|\blist\b|\bcompare\b|\bwhere\b|\bwith\b|\bfor\b|\bonly\b|\bsort\b|\border\b|\blimit\b|\btop\b|\bbottom\b|$))/gi;
+  const matches = Array.from(prompt.matchAll(groupPattern));
+  if (matches.length === 0) return [];
 
-  const column = findLikelyDimensionColumn(match[1], schema);
-  if (!column) return [];
+  const columns: string[] = [];
+  matches.forEach((match) => {
+    const phrase = match[1] ?? "";
+    columns.push(...parseDimensionColumns(phrase, schema));
+  });
 
-  return [{ type: "group", column }];
+  return dedupeColumns(columns).map((column) => ({ type: "group" as const, column }));
 };
 
 const parseAggregateRule = (
@@ -284,6 +444,7 @@ const parseLimitRule = (prompt: string): GridCommand[] => {
 const parseFilterRules = (
   prompt: string,
   schema: GridSchemaColumn[],
+  valueHints?: NLQValueHint[],
 ): GridCommand[] => {
   const commands: GridCommand[] = [];
 
@@ -330,63 +491,52 @@ const parseFilterRules = (
 
   const normalizedPrompt = normalize(prompt);
 
-  const segmentColumn = findColumnByPhrase("segment", schema);
-  if (segmentColumn) {
-    if (/\benterprise\b/.test(normalizedPrompt)) {
-      addFilter(segmentColumn, "Enterprise");
-    }
-    if (/\bmid[\s-]?market\b/.test(normalizedPrompt)) {
-      addFilter(segmentColumn, "Mid-Market");
-    }
-    if (/\bsmb\b/.test(normalizedPrompt)) {
-      addFilter(segmentColumn, "SMB");
-    }
-  }
+  const shouldAttemptValueHints =
+    /\b(?:only|where|with|for|in)\b/i.test(normalizedPrompt) ||
+    /\bequals\b|\bis\b/i.test(normalizedPrompt);
 
-  const channelColumn = findColumnByPhrase("channel", schema);
-  if (channelColumn) {
-    if (/\bdirect\b/.test(normalizedPrompt)) {
-      addFilter(channelColumn, "Direct");
-    }
-    if (/\bpartner\b/.test(normalizedPrompt)) {
-      addFilter(channelColumn, "Partner");
-    }
-    if (/\bself\s*-?\s*serve\b/.test(normalizedPrompt)) {
-      addFilter(channelColumn, "Self-Serve");
-    }
-  }
+  if (shouldAttemptValueHints && Array.isArray(valueHints) && valueHints.length > 0) {
+    const filteredColumns = new Set(
+      commands
+        .filter((command): command is Extract<GridCommand, { type: "filter" }> => command.type === "filter")
+        .map((command) => command.column.toLowerCase()),
+    );
 
-  const productColumn = findColumnByPhrase("product", schema);
-  if (productColumn) {
-    if (/\bplatform\b/.test(normalizedPrompt)) {
-      addFilter(productColumn, "Platform");
-    }
-    if (/\bpayments\b/.test(normalizedPrompt)) {
-      addFilter(productColumn, "Payments");
-    }
-    if (/\bai\s+assistant\b/.test(normalizedPrompt)) {
-      addFilter(productColumn, "AI Assistant");
-    }
-    if (/\bsecurity\b/.test(normalizedPrompt)) {
-      addFilter(productColumn, "Security");
-    }
-  }
+    const haystack = normalizeForValueMatch(prompt);
+    const bestMatchByColumn = new Map<string, { value: string; score: number }>();
 
-  const countryColumn = findColumnByPhrase("country", schema);
-  if (countryColumn) {
-    const countryPatterns: Array<{ pattern: RegExp; value: string }> = [
-      { pattern: /\busa\b|\bunited states\b/, value: "USA" },
-      { pattern: /\bgermany\b/, value: "Germany" },
-      { pattern: /\bindia\b/, value: "India" },
-      { pattern: /\buk\b|\bunited kingdom\b/, value: "UK" },
-      { pattern: /\bjapan\b/, value: "Japan" },
-      { pattern: /\bcanada\b/, value: "Canada" },
-    ];
+    valueHints.forEach((hint) => {
+      const columnKey = hint.column.trim().toLowerCase();
+      if (!columnKey || filteredColumns.has(columnKey)) return;
 
-    countryPatterns.forEach((entry) => {
-      if (entry.pattern.test(normalizedPrompt)) {
-        addFilter(countryColumn, entry.value);
-      }
+      hint.values.forEach((candidate) => {
+        const value = candidate.trim();
+        if (value.length < 2) return;
+        if (isNumericToken(value)) return;
+
+        const needle = normalizeForValueMatch(value);
+        if (!needle.trim()) return;
+        if (!haystack.includes(needle)) return;
+
+        const score = needle.length;
+        const existing = bestMatchByColumn.get(columnKey);
+        if (!existing || score > existing.score) {
+          bestMatchByColumn.set(columnKey, { value, score });
+        }
+      });
+    });
+
+    const matches = Array.from(bestMatchByColumn.entries())
+      .map(([columnKey, match]) => ({ columnKey, ...match }))
+      .sort((left, right) => right.score - left.score)
+      .slice(0, 3);
+
+    matches.forEach((match) => {
+      const column = valueHints.find(
+        (hint) => hint.column.trim().toLowerCase() === match.columnKey,
+      )?.column;
+      if (!column) return;
+      addFilter(column, match.value, "equals");
     });
   }
 
@@ -463,7 +613,7 @@ export const parseNLQPrompt = (
     matchedRules.push("limit");
   }
 
-  const filterCommands = parseFilterRules(normalizedPrompt, context.schema);
+  const filterCommands = parseFilterRules(normalizedPrompt, context.schema, context.valueHints);
   if (filterCommands.length > 0) {
     commands.push(...filterCommands);
     matchedRules.push("filter");
@@ -472,8 +622,60 @@ export const parseNLQPrompt = (
   const deduped = dedupeCommands(commands);
   const merged = mergeFollowUpCommands(context.previousCommands ?? [], deduped);
 
+  const wantsQuarterly =
+    /\bqua(?:r)?terly\b/i.test(normalizedPrompt) ||
+    /\bby\s+quarter\b/i.test(normalizedPrompt) ||
+    /\bper\s+quarter\b/i.test(normalizedPrompt);
+
+  const hasGroup = merged.some((command) => command.type === "group");
+  const quarterColumn = wantsQuarterly ? findColumnByPhrase("quarter", context.schema) : null;
+  const includesQuarter = Boolean(
+    quarterColumn &&
+      merged.some(
+        (command) =>
+          command.type === "group" &&
+          command.column.toLowerCase() === quarterColumn.toLowerCase(),
+      ),
+  );
+
+  let enhanced = merged;
+  if (hasGroup && quarterColumn && !includesQuarter) {
+    enhanced = [...enhanced, { type: "group", column: quarterColumn }];
+  }
+
+  const hasAggregate = enhanced.some((command) => command.type === "aggregate");
+  const wantsResults =
+    wantsQuarterly || /\bresult(s)?\b/i.test(normalizedPrompt) || /\bbreakdown\b/i.test(normalizedPrompt);
+
+  if (hasGroup && !hasAggregate && wantsResults) {
+    const numericColumns = context.schema
+      .filter((column) => column.type === "number")
+      .map((column) => column.name);
+
+    const metricHaystack = normalizeForValueMatch(normalizedPrompt);
+    const mentionedMetrics = numericColumns.filter((column) =>
+      metricHaystack.includes(normalizeForValueMatch(column)),
+    );
+
+    const metricColumns =
+      mentionedMetrics.length > 0
+        ? mentionedMetrics.slice(0, 2)
+        : numericColumns.slice(0, 1);
+
+    if (metricColumns.length > 0) {
+      enhanced = [
+        ...enhanced,
+        ...dedupeColumns(metricColumns).map((column) => ({
+          type: "aggregate" as const,
+          column,
+          fn: "sum" as const,
+        })),
+      ];
+    }
+  }
+
   return {
-    commands: merged,
+    commands: enhanced,
     matchedRules,
   };
 };

@@ -79,4 +79,11 @@ describe("parsePrompt", () => {
       { type: "aggregate", column: "revenue", fn: "sum", groupBy: "country" },
     ]);
   });
+
+  it("parses limit prompts", () => {
+    const result = parsePrompt("Show 20", schema);
+    expect(result).not.toBeNull();
+
+    expect(result?.actions).toEqual([{ type: "limit", count: 20 }]);
+  });
 });

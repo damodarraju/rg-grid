@@ -28,6 +28,26 @@ export type AIPromptPluginApi = {
   getLastError: () => string | null;
 };
 
+const MAX_AUTO_SUGGESTIONS = 8;
+
+const normalizeSuggestion = (value: string): string => value.trim();
+
+const dedupeSuggestions = (suggestions: string[], max: number): string[] => {
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  suggestions.forEach((entry) => {
+    const value = normalizeSuggestion(entry);
+    if (!value) return;
+    const key = value.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(value);
+  });
+
+  return result.slice(0, max);
+};
+
 const resolveType = (value: unknown): GridSchemaColumnType => {
   if (typeof value === "string") return "string";
   if (typeof value === "number") return "number";
@@ -60,6 +80,113 @@ const buildSchema = <T,>(ctx: GridContext<T>): GridSchema => {
       };
     }),
   };
+};
+
+const buildAutoSuggestions = <T,>(ctx: GridContext<T>): string[] => {
+  const schema = buildSchema(ctx);
+  const rows = Array.isArray(ctx.options.data) ? ctx.options.data : [];
+  const sampleRows = rows.slice(0, 250);
+
+  const stringCandidates = schema.columns
+    .filter((column) => column.type === "string")
+    .map((column) => column.key);
+  const numberCandidates = schema.columns
+    .filter((column) => column.type === "number")
+    .map((column) => column.key);
+
+  const dimensionColumns = (() => {
+    const scored = stringCandidates
+      .map((key) => {
+        const unique = new Set<string>();
+        for (const row of sampleRows) {
+          const value = ctx.api.getValue(row, key);
+          if (value === null || value === undefined) continue;
+          const text = String(value).trim();
+          if (!text) continue;
+          unique.add(text);
+          if (unique.size > 60) break;
+        }
+        return { key, uniqueCount: unique.size };
+      })
+      .filter((entry) => entry.uniqueCount >= 2)
+      .sort((left, right) => left.uniqueCount - right.uniqueCount);
+
+    return scored.map((entry) => entry.key);
+  })();
+
+  const metricColumn = (() => {
+    const scores = numberCandidates.map((key) => {
+      let score = 0;
+      sampleRows.forEach((row) => {
+        const raw = ctx.api.getValue(row, key);
+        if (typeof raw === "number" && Number.isFinite(raw)) {
+          score += Math.abs(raw);
+          return;
+        }
+        if (typeof raw === "string" && raw.trim().length > 0) {
+          const parsed = Number(raw);
+          if (Number.isFinite(parsed)) {
+            score += Math.abs(parsed);
+          }
+        }
+      });
+      return { key, score };
+    });
+
+    scores.sort((left, right) => right.score - left.score);
+    return scores[0]?.key ?? numberCandidates[0] ?? null;
+  })();
+
+  const primaryDimension = dimensionColumns[0] ?? stringCandidates[0] ?? null;
+  const secondaryDimension = dimensionColumns[1] ?? stringCandidates[1] ?? null;
+
+  const threshold = (() => {
+    if (!metricColumn) return null;
+    let max = 0;
+    let sawValue = false;
+    sampleRows.forEach((row) => {
+      const raw = ctx.api.getValue(row, metricColumn);
+      const value =
+        typeof raw === "number" && Number.isFinite(raw)
+          ? raw
+          : typeof raw === "string" && raw.trim().length > 0
+            ? Number(raw)
+            : NaN;
+      if (!Number.isFinite(value)) return;
+      sawValue = true;
+      max = Math.max(max, value);
+    });
+    if (!sawValue) return null;
+    return Math.max(1, Math.round(max * 0.8));
+  })();
+
+  const suggestions: string[] = [];
+
+  if (metricColumn) {
+    suggestions.push(`Top 10 rows by ${metricColumn}`);
+    suggestions.push(`Sort by ${metricColumn} desc`);
+    if (threshold !== null) {
+      suggestions.push(`${metricColumn} > ${threshold}`);
+    }
+  }
+
+  if (metricColumn && primaryDimension) {
+    suggestions.push(`Total ${metricColumn} by ${primaryDimension}`);
+    suggestions.push(`Average ${metricColumn} by ${primaryDimension}`);
+    suggestions.push(`Group ${metricColumn} by ${primaryDimension}`);
+  }
+
+  if (metricColumn && primaryDimension && secondaryDimension) {
+    suggestions.push(`Total ${metricColumn} by ${primaryDimension} then ${secondaryDimension}`);
+    suggestions.push(
+      `Average ${metricColumn} by ${primaryDimension} then ${secondaryDimension}`,
+    );
+    suggestions.push(`Group by ${primaryDimension} then ${secondaryDimension}`);
+  }
+
+  suggestions.push("Show 20");
+
+  return dedupeSuggestions(suggestions, MAX_AUTO_SUGGESTIONS);
 };
 
 const ensurePromptApi = <T,>(api: GridApi<T>): void => {
@@ -135,7 +262,7 @@ export const aiPromptPlugin = <T extends Record<string, unknown>>({
           : {
               actions: [],
               feedback: [
-                "No matching prompt rule found. Try examples like 'Top 5 customers by revenue'.",
+                "No matching prompt rule found. Try: 'group by <column>', '<metric> > 1000', 'sort by <column> desc', or 'show 20'.",
               ],
             };
 
@@ -167,10 +294,14 @@ export const aiPromptPlugin = <T extends Record<string, unknown>>({
       if (ctx) {
         gridContext = ctx;
       }
+
+      const shouldAutogenerate = !suggestions?.length && !examples?.length && Boolean(gridContext);
+      const autogenerated = shouldAutogenerate && gridContext ? buildAutoSuggestions(gridContext) : undefined;
       return React.createElement(AIPromptBar, {
         onSubmitPrompt: runPrompt,
         placeholder,
-        suggestions: suggestions ?? examples,
+        suggestions,
+        examples: examples ?? autogenerated,
       });
     },
     getPublicApi: (): AIPromptPluginApi => ({

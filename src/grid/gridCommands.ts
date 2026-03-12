@@ -3,6 +3,7 @@ import type { GridSchemaColumn } from "./columnManager";
 export type GridCommand =
   | { type: "sort"; column: string; direction: "asc" | "desc" }
   | { type: "filter"; column: string; operator: string; value: unknown }
+  | { type: "search"; query: string; columns?: string[] }
   | { type: "group"; column: string }
   | { type: "aggregate"; column: string; fn: "sum" | "avg" | "count" }
   | { type: "limit"; value: number };
@@ -45,6 +46,15 @@ const isGridCommand = (value: unknown): value is GridCommand => {
     );
   }
 
+  if (candidate.type === "search") {
+    if (typeof candidate.query !== "string") return false;
+    if (candidate.columns !== undefined && !Array.isArray(candidate.columns)) return false;
+    if (Array.isArray(candidate.columns) && candidate.columns.some((entry) => typeof entry !== "string")) {
+      return false;
+    }
+    return true;
+  }
+
   if (candidate.type === "group") {
     return typeof candidate.column === "string";
   }
@@ -79,6 +89,15 @@ export const sanitizeCommands = (commands: unknown[]): GridCommand[] => {
           operator: command.operator.trim().toLowerCase(),
         };
       }
+      if (command.type === "search") {
+        return {
+          ...command,
+          query: command.query.trim(),
+          columns: Array.isArray(command.columns)
+            ? command.columns.map((column) => column.trim()).filter(Boolean)
+            : undefined,
+        };
+      }
       return command;
     });
 };
@@ -100,6 +119,25 @@ export const validateCommands = (
       validCommands.push({
         ...command,
         value: Math.max(1, Math.floor(command.value)),
+      });
+      return;
+    }
+
+    if (command.type === "search") {
+      const query = command.query.trim();
+      if (!query) return;
+
+      const columns = Array.isArray(command.columns)
+        ? command.columns
+            .map((column) => column.trim())
+            .filter(Boolean)
+            .filter((column) => schemaColumns.has(normalizeColumnName(column)))
+        : undefined;
+
+      validCommands.push({
+        ...command,
+        query,
+        ...(columns && columns.length > 0 ? { columns } : {}),
       });
       return;
     }
@@ -135,6 +173,13 @@ export const replaceCommandByType = (
     return [...withoutSameFilter, next];
   }
 
+  if (next.type === "search") {
+    const withoutSearch = commands.filter((command) => command.type !== "search");
+    const query = next.query.trim();
+    if (!query) return withoutSearch;
+    return [...withoutSearch, { ...next, query }];
+  }
+
   const withoutType = commands.filter((command) => command.type !== next.type);
   return [...withoutType, next];
 };
@@ -145,18 +190,148 @@ export const mergeFollowUpCommands = (
 ): GridCommandBatch => {
   if (current.length === 0) return previous;
 
-  const hasStructuralCommand = current.some(
-    (command) =>
-      command.type === "sort" ||
-      command.type === "group" ||
-      command.type === "aggregate" ||
-      command.type === "limit",
+  const normalize = (value: string): string => value.trim().toLowerCase();
+
+  const previousFilters = previous.filter(
+    (command): command is Extract<GridCommand, { type: "filter" }> =>
+      command.type === "filter",
   );
+  const previousGroups = previous.filter(
+    (command): command is Extract<GridCommand, { type: "group" }> =>
+      command.type === "group",
+  );
+  const previousAggregates = previous.filter(
+    (command): command is Extract<GridCommand, { type: "aggregate" }> =>
+      command.type === "aggregate",
+  );
+  const previousSort = previous
+    .filter(
+      (command): command is Extract<GridCommand, { type: "sort" }> =>
+        command.type === "sort",
+    )
+    .at(-1);
+  const previousLimit = previous
+    .filter(
+      (command): command is Extract<GridCommand, { type: "limit" }> =>
+        command.type === "limit",
+    )
+    .at(-1);
+  const previousSearch = previous
+    .filter(
+      (command): command is Extract<GridCommand, { type: "search" }> =>
+        command.type === "search",
+    )
+    .at(-1);
 
-  if (hasStructuralCommand) {
-    return current;
-  }
+  const currentFilters = current.filter(
+    (command): command is Extract<GridCommand, { type: "filter" }> =>
+      command.type === "filter",
+  );
+  const currentGroups = current.filter(
+    (command): command is Extract<GridCommand, { type: "group" }> =>
+      command.type === "group",
+  );
+  const currentAggregates = current.filter(
+    (command): command is Extract<GridCommand, { type: "aggregate" }> =>
+      command.type === "aggregate",
+  );
+  const currentSort = current
+    .filter(
+      (command): command is Extract<GridCommand, { type: "sort" }> =>
+        command.type === "sort",
+    )
+    .at(-1);
+  const currentLimit = current
+    .filter(
+      (command): command is Extract<GridCommand, { type: "limit" }> =>
+        command.type === "limit",
+    )
+    .at(-1);
+  const currentSearch = current
+    .filter(
+      (command): command is Extract<GridCommand, { type: "search" }> =>
+        command.type === "search",
+    )
+    .at(-1);
 
-  const retained = previous.filter((command) => command.type !== "filter");
-  return [...retained, ...current];
+  const mergedFilters = (() => {
+    let merged = [...previousFilters];
+    currentFilters.forEach((next) => {
+      merged = merged.filter((command) => {
+        return !(
+          command.type === "filter" &&
+          normalize(command.column) === normalize(next.column) &&
+          command.operator === next.operator
+        );
+      });
+      merged.push(next);
+    });
+    return merged;
+  })();
+
+  const mergedGroups = (() => {
+    const merged: Array<Extract<GridCommand, { type: "group" }>> = [];
+
+    const pushUnique = (command: Extract<GridCommand, { type: "group" }>) => {
+      const key = normalize(command.column);
+      if (!key) return;
+      if (merged.some((existing) => normalize(existing.column) === key)) return;
+      merged.push(command);
+    };
+
+    previousGroups.forEach(pushUnique);
+
+    currentGroups.forEach((command) => {
+      const key = normalize(command.column);
+      if (!key) return;
+      const existingIndex = merged.findIndex(
+        (existing) => normalize(existing.column) === key,
+      );
+      if (existingIndex >= 0) {
+        merged.splice(existingIndex, 1);
+      }
+      merged.push(command);
+    });
+
+    return merged;
+  })();
+
+  const mergedAggregates = (() => {
+    const touchedColumns = new Set<string>();
+    currentAggregates.forEach((command) => {
+      const key = normalize(command.column);
+      if (key) touchedColumns.add(key);
+    });
+
+    const retained = previousAggregates.filter(
+      (command) => !touchedColumns.has(normalize(command.column)),
+    );
+
+    const seen = new Set<string>();
+    retained.forEach((command) => {
+      seen.add(`${command.fn}:${normalize(command.column)}`);
+    });
+
+    currentAggregates.forEach((command) => {
+      const key = `${command.fn}:${normalize(command.column)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      retained.push(command);
+    });
+
+    return retained;
+  })();
+
+  const mergedSort = currentSort ?? previousSort;
+  const mergedLimit = currentLimit ?? previousLimit;
+  const mergedSearch = currentSearch ?? previousSearch;
+
+  return [
+    ...mergedFilters,
+    ...(mergedSearch ? [mergedSearch] : []),
+    ...mergedGroups,
+    ...mergedAggregates,
+    ...(mergedSort ? [mergedSort] : []),
+    ...(mergedLimit ? [mergedLimit] : []),
+  ];
 };

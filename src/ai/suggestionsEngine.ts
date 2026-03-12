@@ -12,23 +12,11 @@ export type SuggestionsEngineOptions = {
   providerManager?: ProviderManager;
   maxSuggestions?: number;
   includeAI?: boolean;
+  /** Include deterministic suggestions as a base/fallback. Default: true */
+  includeDeterministic?: boolean;
 };
 
 const normalize = (value: string): string => value.trim().toLowerCase();
-
-const pickColumn = (schema: GridSchemaColumn[], candidates: string[]): string | null => {
-  const lowered = schema.map((column) => ({
-    source: column.name,
-    lower: normalize(column.name),
-  }));
-
-  for (const candidate of candidates) {
-    const found = lowered.find((column) => column.lower.includes(candidate));
-    if (found) return found.source;
-  }
-
-  return null;
-};
 
 const dedupe = (suggestions: string[], max: number): string[] => {
   const seen = new Set<string>();
@@ -51,44 +39,52 @@ export const generateDeterministicSuggestions = (
 ): string[] => {
   const summary = computeDatasetSummary(rows, schema);
 
-  const revenueColumn = summary.revenueColumn ?? pickColumn(schema, ["revenue", "sales", "amount", "mrr"]);
-  const ordersColumn = pickColumn(schema, ["orders", "order", "quantity", "count"]);
-  const customerColumn = pickColumn(schema, ["customer", "client", "account"]);
-  const countryColumn = summary.countryColumn ?? pickColumn(schema, ["country", "region", "market"]);
-  const quarterColumn = summary.quarterColumn ?? pickColumn(schema, ["quarter", "qtr"]);
-  const segmentColumn = pickColumn(schema, ["segment", "tier"]);
-  const channelColumn = pickColumn(schema, ["channel"]);
+  const numericColumns = summary.columns.filter((column) => column.type === "number" && column.stats);
+  const metricProfile = [...numericColumns].sort((left, right) => {
+    const leftSum = left.stats?.sum ?? 0;
+    const rightSum = right.stats?.sum ?? 0;
+    return Math.abs(rightSum) - Math.abs(leftSum);
+  })[0];
+  const metricColumn = metricProfile?.column ?? null;
+
+  const dimensionColumns = summary.columns
+    .filter(
+      (column): column is typeof column & { uniqueCount: number } =>
+        column.type !== "number" && typeof column.uniqueCount === "number" && column.uniqueCount >= 2,
+    )
+    .sort((left, right) => left.uniqueCount - right.uniqueCount);
+
+  const primaryDimension = dimensionColumns[0]?.column ?? null;
+  const secondaryDimension = dimensionColumns[1]?.column ?? null;
 
   const suggestions: string[] = [];
 
-  if (customerColumn && revenueColumn) {
-    suggestions.push(`Top 10 ${customerColumn} by ${revenueColumn}`);
+  if (primaryDimension && metricColumn) {
+    suggestions.push(`Top 10 ${primaryDimension} by ${metricColumn}`);
   }
 
-  if (countryColumn && revenueColumn) {
-    suggestions.push(`${revenueColumn} by ${countryColumn}`);
+  if (primaryDimension && metricColumn) {
+    suggestions.push(`${metricColumn} by ${primaryDimension}`);
   }
 
-  if (quarterColumn && ordersColumn) {
-    suggestions.push(`${ordersColumn} by ${quarterColumn}`);
+  if (secondaryDimension && metricColumn) {
+    suggestions.push(`Group by ${secondaryDimension} and show average ${metricColumn}`);
   }
 
-  if (segmentColumn && revenueColumn) {
-    suggestions.push(`Group by ${segmentColumn} and show average ${revenueColumn}`);
+  if (metricColumn && metricProfile?.stats) {
+    const threshold = Math.max(1, Math.round(metricProfile.stats.max * 0.8));
+    suggestions.push(`${metricColumn} > ${threshold}`);
   }
 
-  if (channelColumn && revenueColumn) {
-    suggestions.push(`Show ${revenueColumn} by ${channelColumn}`);
-  }
-
-  if (revenueColumn) {
-    suggestions.push(`${revenueColumn} > 25000`);
-  }
-
-  if (summary.revenueByQuarter.length > 0) {
-    const strongestQuarter = summary.revenueByQuarter[0]?.key;
-    if (strongestQuarter) {
-      suggestions.push(`Only for ${strongestQuarter}`);
+  if (primaryDimension) {
+    const quarterBreakdown = summary.candidateBreakdowns.find(
+      (breakdown) =>
+        breakdown.agg === "count" &&
+        breakdown.dimension.toLowerCase() === primaryDimension.toLowerCase(),
+    );
+    const topQuarter = quarterBreakdown?.rows[0]?.key ?? null;
+    if (topQuarter) {
+      suggestions.push(`Only for ${topQuarter}`);
     }
   }
 
@@ -142,13 +138,46 @@ const parseAISuggestions = (raw: string): string[] => {
     .filter(Boolean);
 };
 
+const looksLikeSQL = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return false;
+
+  if (
+    normalized.startsWith("insert") ||
+    normalized.startsWith("update") ||
+    normalized.startsWith("delete")
+  ) {
+    return true;
+  }
+
+  const hasFrom = normalized.includes(" from ");
+  if ((normalized.startsWith("select") || normalized.startsWith("with")) && hasFrom) {
+    return true;
+  }
+
+  const hasSqlClause =
+    normalized.includes(" group by ") ||
+    normalized.includes(" order by ") ||
+    normalized.includes(" join ") ||
+    normalized.includes(" having ") ||
+    normalized.includes(" union ");
+
+  if (hasFrom && hasSqlClause) return true;
+  if (hasFrom && normalized.includes(" as ")) return true;
+
+  return false;
+};
+
 export const generateQuerySuggestions = async (
   rows: GridRow[],
   schema: GridSchemaColumn[],
   options: SuggestionsEngineOptions = {},
 ): Promise<string[]> => {
   const maxSuggestions = options.maxSuggestions ?? 8;
-  const base = generateDeterministicSuggestions(rows, schema, maxSuggestions);
+  const includeDeterministic = options.includeDeterministic ?? true;
+  const base = includeDeterministic
+    ? generateDeterministicSuggestions(rows, schema, maxSuggestions)
+    : [];
 
   if (options.includeAI === false || rows.length === 0 || schema.length === 0) {
     return base;
@@ -163,13 +192,14 @@ export const generateQuerySuggestions = async (
       "You are the RG Grid suggestions engine.",
       "Return JSON only with shape: { \"suggestions\": [\"...\"] }.",
       "Each suggestion must be a short executable analytics query for the same dataset schema.",
+      "Do NOT output SQL. Use plain English prompts like: 'Group by <column> then sum(<metric>)', 'Top 10 <dimension> by <metric>', 'Filter <column> equals <value>', or 'Show 50'.",
       "Do not include markdown.",
     ].join("\n"),
     userPrompt: [
       "Generate useful next queries for this dataset summary.",
       `Schema: ${JSON.stringify(schema)}`,
       `Summary: ${JSON.stringify(summary)}`,
-      `Existing suggestions: ${JSON.stringify(base)}`,
+      ...(base.length > 0 ? [`Existing suggestions: ${JSON.stringify(base)}`] : []),
       "Return 4 suggestions max.",
     ].join("\n"),
     schema,
@@ -178,8 +208,11 @@ export const generateQuerySuggestions = async (
   try {
     const raw = await manager.complete(request, provider);
     const aiSuggestions = parseAISuggestions(raw);
-    return dedupe([...base, ...aiSuggestions], maxSuggestions);
+    const filteredAI = aiSuggestions.filter((item) => !looksLikeSQL(item));
+    const combined = includeDeterministic ? [...base, ...filteredAI] : filteredAI;
+    const result = dedupe(combined, maxSuggestions);
+    return result.length > 0 ? result : includeDeterministic ? base : [];
   } catch {
-    return base;
+    return includeDeterministic ? base : [];
   }
 };

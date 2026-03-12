@@ -1,20 +1,19 @@
 import Link from "next/link";
 import { useMemo } from "react";
 import RGGrid from "@/components/RGGrid";
+import { generateDeterministicSuggestions } from "@/ai/suggestionsEngine";
+import { buildDatasetSchema } from "@/grid/columnManager";
 import {
-  analyticsColumns,
+  analyticsLiteColumns,
   createAnalyticsDataset,
-  demoPromptSets,
 } from "@/demo/analyticsDemoData";
-
-const INSIGHTS_PROMPTS = [
-  ...demoPromptSets.generic,
-  ...demoPromptSets.complex,
-  ...demoPromptSets.chartIdeas,
-];
 
 export default function InsightsDemoPage() {
   const data = useMemo(() => createAnalyticsDataset(260), []);
+  const quickPrompts = useMemo(() => {
+    const schema = buildDatasetSchema(data, analyticsLiteColumns);
+    return generateDeterministicSuggestions(data, schema, 6);
+  }, [data]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 px-4 py-8">
@@ -22,21 +21,22 @@ export default function InsightsDemoPage() {
         <h1 className="text-2xl font-semibold text-slate-900">RG Grid Insights Demo</h1>
         <div className="flex gap-3 text-sm text-blue-600">
           <Link href="/demo/ai-query">AI demo</Link>
-          <Link href="/demo/nlq-query">NLQ demo</Link>
+          <Link href="/demo/nlq-query">Search demo</Link>
         </div>
       </div>
 
       <p className="text-sm text-slate-600">
-        Insights and charts are user-triggered. Apply prompt commands first, then use the buttons
-        to run anomaly detection/insight analysis and chart generation for the current result.
+        Charts are user-triggered in both modes. Turn AI on in the search bar to enable insights
+        and dataset explanation, then use the buttons to analyze the current result.
       </p>
 
       <RGGrid
         data={data}
-        columns={analyticsColumns}
+        columns={analyticsLiteColumns}
         title="Automated Insights + Anomaly Detection"
-        defaultQueryMode="nlq"
-        promptSuggestions={INSIGHTS_PROMPTS}
+        defaultQueryMode="search"
+        quickPrompts={quickPrompts}
+        includeDynamicColumns={false}
         showQueryInput
         showInsights
         showCharts

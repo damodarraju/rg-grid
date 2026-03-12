@@ -33,20 +33,20 @@ export const toGridCommands = (
     });
   });
 
-  if (response.groupBy) {
+  response.groupBy.forEach((column) => {
     commands.push({
       type: "group",
-      column: response.groupBy,
+      column,
     });
-  }
+  });
 
-  if (response.aggregate) {
+  response.aggregates.forEach((aggregate) => {
     commands.push({
       type: "aggregate",
-      column: response.aggregate.column,
-      fn: response.aggregate.fn,
+      column: aggregate.column,
+      fn: aggregate.fn,
     });
-  }
+  });
 
   if (response.sort) {
     commands.push({
@@ -72,13 +72,25 @@ export const translateAIResponse = (
 ): TranslatedAIQuery => {
   const validated = validateAIResponse(raw, schema);
 
+  const metricAggregate = (() => {
+    if (validated.aggregates.length === 0) return null;
+    const preferredOrder: Array<ValidatedAIResponse["aggregates"][number]["fn"]> = [
+      "sum",
+      "avg",
+      "count",
+    ];
+    for (const fn of preferredOrder) {
+      const match = validated.aggregates.find((aggregate) => aggregate.fn === fn);
+      if (match) return match;
+    }
+    return validated.aggregates[0] ?? null;
+  })();
+
   const chart: ChartIntent | null = validated.chart
     ? {
         chart: validated.chart,
-        groupBy: validated.groupBy ?? undefined,
-        metric: validated.aggregate
-          ? `${validated.aggregate.fn}(${validated.aggregate.column})`
-          : undefined,
+        groupBy: validated.groupBy.at(-1) ?? undefined,
+        metric: metricAggregate ? `${metricAggregate.fn}(${metricAggregate.column})` : undefined,
       }
     : null;
 

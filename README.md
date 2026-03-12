@@ -157,6 +157,7 @@ All NLQ/AI results are translated to deterministic commands:
 type GridCommand =
   | { type: "sort"; column: string; direction: "asc" | "desc" }
   | { type: "filter"; column: string; operator: string; value: any }
+  | { type: "search"; query: string; columns?: string[] }
   | { type: "group"; column: string }
   | { type: "aggregate"; column: string; fn: "sum" | "avg" | "count" }
   | { type: "limit"; value: number };
@@ -166,7 +167,7 @@ Execution always runs through `src/grid/commandExecutor.ts`.
 
 Imperative API stays API-first:
 
-- `sort`, `filter`, `groupBy`, `aggregate`, `limit`
+- `sort`, `filter`, `search`, `groupBy`, `aggregate`, `limit`
 - `execute` / `append`
 - `runNLQ` / `runAIQuery`
 - `generateChart` / `runInsights`
@@ -223,13 +224,13 @@ export default function Page() {
       ref={apiRef}
       data={rows}
       columns={columns}
-      defaultQueryMode="ai"
+      defaultQueryMode="search"
+      queryModes={["search", "ai"]}
       defaultProvider="openai"
-      promptSuggestions={[
-        "Top 10 customers by revenue",
-        "Revenue by country",
-        "Only for Q3",
-      ]}
+      ai={{
+        endpoint: "/api/ai-complete",
+        allowNLQFallback: false,
+      }}
       showQueryInput
       showInsights
       showCharts
@@ -237,6 +238,115 @@ export default function Page() {
   );
 }
 ```
+
+### Unified query bar (Search ↔ AI)
+
+`AnalyticsRGGrid` ships a single query bar UI with a toggle:
+
+- **Search**: global text search over the current dataset (engine-level, affects charts/insights inputs).
+- **AI**: structured analytics prompts (filters, groupBy, aggregates, sort, limit).
+
+You can restrict modes via `queryModes`:
+
+- `queryModes={["search"]}`: hide AI mode (search-only).
+- `queryModes={["ai"]}`: hide search mode (AI-only).
+
+Hide the bar entirely with `showQueryInput={false}` and build your own UI using the imperative API (`apiRef.current?.search(...)`, `apiRef.current?.runAIQuery(...)`).
+
+### Quick prompts
+
+Show clickable prompt chips (plain-English, not SQL) under the query bar:
+
+- `quickPrompts={["Group by country then product", "Total revenue by country"]}`
+- Pass `quickPrompts={[]}` to hide.
+- If omitted, no prompts are shown (bring your own quick prompts, or generate them with `generateDeterministicSuggestions(...)`).
+- SQL-looking prompts (e.g. `SELECT ...`) are ignored by the UI.
+
+## AI Configuration (API-first)
+
+`AnalyticsRGGrid` is provider-agnostic. Integrate AI by either:
+
+- Passing `ai.endpoint` (HTTP backend, defaults to `/api/ai-complete`)
+- Passing a shared `ProviderManager` (recommended when you have multiple grids)
+
+```ts
+import { createDefaultProviderManager } from "@rg-grid/rg-grid";
+
+const providerManager = createDefaultProviderManager("/api/ai-complete");
+```
+
+```tsx
+<AnalyticsRGGrid
+  data={rows}
+  columns={columns}
+  defaultQueryMode="ai"
+  ai={{ providerManager, allowNLQFallback: false }}
+/>
+```
+
+### Behavior toggles
+
+- `ai.allowNLQFallback`: if `true`, AI mode can fall back to deterministic NLQ when the model fails/returns no commands.
+
+### Endpoint contract
+
+The default HTTP providers call `POST /api/ai-complete` with:
+
+```json
+{
+  "provider": "openai",
+  "request": {
+    "systemPrompt": "...",
+    "userPrompt": "...",
+    "schema": { "columns": [{ "key": "country", "type": "string" }] }
+  }
+}
+```
+
+Return:
+
+```json
+{ "content": "..." }
+```
+
+`content` should be JSON text (no HTML) that matches the calling feature contract (query engine / insights / explain dataset).
+
+### AI query JSON contract
+
+When `defaultQueryMode="ai"`, the model is prompted to return JSON like:
+
+```json
+{
+  "filters": [{ "column": "country", "operator": "equals", "value": "USA" }],
+  "groupBy": ["country", "product"],
+  "aggregates": ["sum(revenue)", "avg(orders)"],
+  "sort": { "column": "revenue", "direction": "desc" },
+  "limit": 20,
+  "chart": "bar",
+  "insightHint": "Optional short sentence"
+}
+```
+
+## AI Helper APIs (UI-agnostic)
+
+All AI helpers return **data only** (JSON/strings) — the UI renders it.
+
+- `explainDatasetWithAI(rows, schema, { providerManager, provider })` → `DatasetExplanation`
+- `generateInsightsWithAI(rows, schema, { providerManager, provider })` → `InsightReport`
+- `generateQuerySuggestions(rows, schema, { includeAI: true, includeDeterministic: false, providerManager, provider })` → `string[]`
+
+## Deterministic NLQ (schema + data driven)
+
+The NLQ parser is schema-aware. For value-only filters like `Only for USA`, pass value hints derived from your dataset:
+
+```ts
+import { buildNLQValueHints, parseNLQPrompt } from "@rg-grid/rg-grid";
+
+const valueHints = buildNLQValueHints(rows, schema);
+const result = parseNLQPrompt("Only for USA", { schema, valueHints });
+```
+
+`AnalyticsRGGrid` builds these hints automatically.
 
 ## Prompt Scope Behavior
 
@@ -423,14 +533,13 @@ const data: Customer[] = [
 
 ### Prompt examples
 
-- Show top customers by revenue
-- Customers from Germany
-- Sort by highest revenue
-- Group revenue by country
-- Group by country then customer
-- Revenue > 10000
-- Orders < 5
-- Total revenue by country
+- Top 10 \<dimension\> by \<metric\>
+- \<metric\> by \<dimension\>
+- Group by \<dimension\> then \<dimension\>
+- \<metric\> \> 10000
+- Only for \<value\>
+- Sort by \<metric\> desc
+- Show 20
 
 ### Action schema
 

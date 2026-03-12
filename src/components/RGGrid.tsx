@@ -30,7 +30,7 @@ import {
   type GridRow,
 } from "../grid/columnManager";
 import type { GridCommand } from "../grid/gridCommands";
-import { evaluateFilter } from "../grid/rowModel";
+import { aggregateValues, evaluateFilter } from "../grid/rowModel";
 import {
   aiQueryPlugin,
   type AIQueryPlugin,
@@ -39,22 +39,40 @@ import {
 } from "../plugins/aiQueryPlugin";
 import { chartPlugin, type ChartIntent, type ChartPlugin } from "../plugins/chartPlugin";
 import { insightsPlugin, type InsightsPlugin } from "../plugins/insightsPlugin";
-import type { AIProviderName } from "../ai/providerManager";
+import {
+  createDefaultProviderManager,
+  type AIProviderName,
+  type ProviderManager,
+} from "../ai/providerManager";
 import { resolveContinuationFromScope } from "../ai/queryScope";
 import type { ChartConfig, ChartType } from "../charts/chartGenerator";
-import type { InsightReport } from "../insights/insightEngine";
+import { generateInsightsWithAI, type InsightReport } from "../insights/insightEngine";
 import {
   explainDatasetWithAI,
   type DatasetExplanation,
 } from "../insights/explainDataset";
-import { generateQuerySuggestions } from "../ai/suggestionsEngine";
 import type { TreeConfig } from "../features/tree/types";
+import type { FeaturePlugin } from "../plugins/types";
 import {
   createGridInstance,
   type GridInstance,
 } from "../grid/pluginSystem";
-import { nlqPlugin, type NLQPlugin } from "../plugins/nlqPlugin";
+import {
+  buildNLQValueHints,
+  nlqPlugin,
+  type NLQPlugin,
+  type NLQValueHint,
+} from "../plugins/nlqPlugin";
 import { ruleEnginePlugin } from "../plugins/ruleEnginePlugin";
+
+export type RGGridAIConfig = {
+  endpoint?: string;
+  providerManager?: ProviderManager;
+  /** When true, AI mode can fall back to deterministic NLQ on failure. Default: false. */
+  allowNLQFallback?: boolean;
+  /** @deprecated Quick prompts are controlled via `quickPrompts`. */
+  allowDeterministicSuggestionsInAIMode?: boolean;
+};
 
 export type RGGridProps = {
   data: GridRow[];
@@ -62,12 +80,26 @@ export type RGGridProps = {
   title?: string;
   defaultPageSize?: number;
   defaultQueryMode?: QueryMode;
+  /** Restrict the unified query bar modes (default: ["search","ai"]). */
+  queryModes?: QueryMode[];
   defaultPromptScope?: PromptScope;
+  /** Show or hide the overview header card (title, stats, built-in actions). */
+  showHeader?: boolean;
   showQueryInput?: boolean;
+  /** Quick prompts shown under the query bar (AI mode). Pass an empty array to hide. */
+  quickPrompts?: string[];
   showInsights?: boolean;
   showCharts?: boolean;
+  /** Show or hide the dataset explanation panel (when generated). */
+  showDatasetExplanation?: boolean;
   useGroupTree?: boolean;
+  /** When true, include columns found in row objects that are not in `columns`. Defaults to true. */
+  includeDynamicColumns?: boolean;
+  /** When true, uses a compact column set during grouped tree views (group column + metrics + details). Defaults to true. */
+  useGroupedFocusColumns?: boolean;
   defaultProvider?: AIProviderName;
+  ai?: RGGridAIConfig;
+  /** @deprecated Use `quickPrompts` instead. */
   promptSuggestions?: string[];
   enginePlugins?: GridEnginePlugin[];
   onSnapshotChange?: (snapshot: GridEngineSnapshot) => void;
@@ -79,6 +111,7 @@ export type RGGridProps = {
 export type RGGridApi = {
   sort: (column: string, direction: "asc" | "desc") => void;
   filter: (column: string, operator: string, value: unknown) => void;
+  search: (query: string, columns?: string[]) => void;
   groupBy: (column: string) => void;
   aggregate: (column: string, type: "sum" | "avg" | "count") => void;
   limit: (value: number) => void;
@@ -94,7 +127,7 @@ export type RGGridApi = {
   clearCommands: () => void;
   clearHistory: () => void;
   generateChart: (preferredType?: ChartType) => ChartConfig | null;
-  runInsights: () => InsightReport;
+  runInsights: () => Promise<InsightReport | null>;
   explainDataset: () => Promise<DatasetExplanation | null>;
   getChart: () => ChartConfig | null;
   getInsights: () => InsightReport | null;
@@ -156,23 +189,56 @@ type QuerySettings = {
   provider: AIProviderName;
 };
 
-const mergeSuggestions = (
-  manualSuggestions: string[],
-  generatedSuggestions: string[],
+const looksLikeSQL = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return false;
+
+  if (
+    normalized.startsWith("insert") ||
+    normalized.startsWith("update") ||
+    normalized.startsWith("delete")
+  ) {
+    return true;
+  }
+
+  const hasFrom = normalized.includes(" from ");
+  const hasSqlClause =
+    normalized.includes(" group by ") ||
+    normalized.includes(" order by ") ||
+    normalized.includes(" join ") ||
+    normalized.includes(" having ") ||
+    normalized.includes(" union ");
+
+  if ((normalized.startsWith("select") || normalized.startsWith("with")) && hasFrom) {
+    return true;
+  }
+
+  if (hasFrom && hasSqlClause) return true;
+  if (hasFrom && normalized.includes(" as ")) return true;
+
+  return false;
+};
+
+const normalizePromptList = (
+  prompts: string[] | undefined,
+  max = 10,
 ): string[] => {
+  if (!Array.isArray(prompts)) return [];
   const seen = new Set<string>();
   const result: string[] = [];
 
-  [...manualSuggestions, ...generatedSuggestions].forEach((item) => {
+  prompts.forEach((item) => {
+    if (typeof item !== "string") return;
     const value = item.trim();
     if (!value) return;
+    if (looksLikeSQL(value)) return;
     const key = value.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
     result.push(value);
   });
 
-  return result.slice(0, 12);
+  return result.slice(0, Math.max(0, Math.floor(max)));
 };
 
 const prettifyLabel = (value: string): string => {
@@ -218,6 +284,7 @@ const toTableColumns = (
   baseColumns: GridColumnDefinition[],
   rows: GridRow[],
   compactForAggregates: boolean,
+  includeDynamicColumns: boolean,
 ): TableColumn<GridRow>[] => {
   const isHiddenKey = (key: string): boolean =>
     key === "children" || key.startsWith("__");
@@ -237,19 +304,21 @@ const toTableColumns = (
 
   const baseKeys = baseColumns.map((column) => String(column.key));
   const dynamicKeys = new Set<string>();
-  rows.forEach((row) => {
-    Object.keys(row).forEach((key) => {
-      if (!baseKeys.includes(key) && !isHiddenKey(key)) {
-        dynamicKeys.add(key);
-      }
+  if (includeDynamicColumns) {
+    rows.forEach((row) => {
+      Object.keys(row).forEach((key) => {
+        if (!baseKeys.includes(key) && !isHiddenKey(key)) {
+          dynamicKeys.add(key);
+        }
+      });
     });
-  });
+  }
 
   const orderedKeys = [
     ...baseKeys
       .filter((key) => !isHiddenKey(key))
       .filter((key) => !compactForAggregates || hasValue(key)),
-    ...Array.from(dynamicKeys).filter((key) => hasValue(key)),
+    ...(includeDynamicColumns ? Array.from(dynamicKeys).filter((key) => hasValue(key)) : []),
   ];
 
   return orderedKeys.map((key) => ({
@@ -283,14 +352,21 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     columns,
     title = "RG Grid AI Analytics",
     defaultPageSize = 15,
-    defaultQueryMode = "nlq",
+    defaultQueryMode = "search",
+    queryModes,
     defaultPromptScope = "auto",
+    showHeader = true,
     showQueryInput = true,
+    quickPrompts,
     showInsights = true,
     showCharts = true,
+    showDatasetExplanation = true,
     useGroupTree = true,
+    includeDynamicColumns = true,
+    useGroupedFocusColumns = true,
     defaultProvider = "openai",
-    promptSuggestions = [],
+    ai,
+    promptSuggestions,
     enginePlugins = EMPTY_ENGINE_PLUGINS,
     onSnapshotChange,
     onQueryHistoryChange,
@@ -299,6 +375,28 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
   },
   ref,
 ) {
+  const resolvedQueryModes = useMemo<QueryMode[]>(() => {
+    const candidates =
+      Array.isArray(queryModes) && queryModes.length > 0 ? queryModes : ["search", "ai"];
+    const seen = new Set<QueryMode>();
+    const normalized: QueryMode[] = [];
+
+    candidates.forEach((candidate) => {
+      if (candidate !== "search" && candidate !== "ai") return;
+      if (seen.has(candidate)) return;
+      seen.add(candidate);
+      normalized.push(candidate);
+    });
+
+    return normalized.length > 0 ? normalized : ["search"];
+  }, [queryModes]);
+  const resolvedDefaultQueryMode = useMemo<QueryMode>(() => {
+    return resolvedQueryModes.includes(defaultQueryMode)
+      ? defaultQueryMode
+      : resolvedQueryModes[0];
+  }, [defaultQueryMode, resolvedQueryModes]);
+  const aiModeAvailable = resolvedQueryModes.includes("ai");
+
   const baseColumns = useMemo(
     () =>
       Array.isArray(columns) && columns.length > 0
@@ -341,6 +439,22 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
   );
   const stableSchema = useMemo(() => snapshot.schema, [schemaSignature]);
 
+  const aiProviderManager = useMemo<ProviderManager | undefined>(() => {
+    if (ai?.providerManager) return ai.providerManager;
+    if (ai?.endpoint) return createDefaultProviderManager(ai.endpoint);
+    return undefined;
+  }, [ai?.endpoint, ai?.providerManager]);
+
+  const allowNLQFallback = ai?.allowNLQFallback ?? false;
+
+  const nlqValueHints = useMemo<NLQValueHint[]>(() => {
+    try {
+      return buildNLQValueHints(data, stableSchema);
+    } catch {
+      return [];
+    }
+  }, [data, stableSchema]);
+
   const nlqPluginRef = useRef<NLQPlugin | null>(null);
   const chartPluginRef = useRef<ChartPlugin | null>(null);
   const insightsPluginRef = useRef<InsightsPlugin | null>(null);
@@ -348,13 +462,12 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
   const latestChartIntentRef = useRef<ChartIntent | null>(null);
   const [chartVisible, setChartVisible] = useState(false);
   const [insightsVisible, setInsightsVisible] = useState(false);
+  const [insightsLoading, setInsightsLoading] = useState(false);
   const [datasetExplanation, setDatasetExplanation] = useState<DatasetExplanation | null>(null);
   const [datasetExplainVisible, setDatasetExplainVisible] = useState(false);
   const [datasetExplainLoading, setDatasetExplainLoading] = useState(false);
-  const [generatedSuggestions, setGeneratedSuggestions] = useState<string[]>([]);
-  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [querySettings, setQuerySettings] = useState<QuerySettings>({
-    mode: defaultQueryMode,
+    mode: resolvedDefaultQueryMode,
     scope: defaultPromptScope,
     provider: defaultProvider,
   });
@@ -449,6 +562,7 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
 
     const aiOptions: AIQueryGridPluginOptions = {
       schema: currentSchema,
+      providerManager: aiProviderManager,
       onExecute: (nextCommands, context) => {
         executeCommands(nextCommands, context?.chart ?? null);
       },
@@ -473,6 +587,7 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     onChartChange,
     onInsightsChange,
     onQueryHistoryChange,
+    aiProviderManager,
     schemaSignature,
     stableSchema,
     syncDerivedState,
@@ -484,11 +599,11 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
 
   useEffect(() => {
     setQuerySettings({
-      mode: defaultQueryMode,
+      mode: resolvedDefaultQueryMode,
       scope: defaultPromptScope,
       provider: defaultProvider,
     });
-  }, [defaultProvider, defaultPromptScope, defaultQueryMode]);
+  }, [defaultProvider, defaultPromptScope, resolvedDefaultQueryMode]);
 
   const runNLQ = useCallback(
     (prompt: string, scope: PromptScope = "auto"): GridCommand[] => {
@@ -499,13 +614,14 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       const parsed = nlq.parse(prompt, {
         schema: stableSchema,
         previousCommands: shouldContinue ? snapshot.commands : [],
+        valueHints: nlqValueHints,
       });
       if (parsed.commands.length > 0) {
         executeCommands(parsed.commands, null);
       }
       return parsed.commands;
     },
-    [executeCommands, snapshot.commands, stableSchema],
+    [executeCommands, nlqValueHints, snapshot.commands, stableSchema],
   );
 
   const runAIQueryDetailed = useCallback(
@@ -530,6 +646,12 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       scope: PromptScope = "auto",
     ): Promise<GridCommand[]> => {
       const result = await runAIQueryDetailed(prompt, provider, scope);
+      const hasNoExecutableCommands = result.errors.some((message) =>
+        message.toLowerCase().includes("no executable commands"),
+      );
+      if (hasNoExecutableCommands || result.commands.length === 0) {
+        throw new Error("AI returned no executable commands.");
+      }
       return result.commands;
     },
     [runAIQueryDetailed],
@@ -548,7 +670,11 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       provider: AIProviderName;
     }) => {
       const store = gridStore.getState();
-      store.setLoading(true);
+      if (mode === "ai") {
+        store.setLoading(true);
+      } else {
+        store.setLoading(false);
+      }
       store.setError(null);
       setQuerySettings({ mode, scope, provider });
 
@@ -557,71 +683,97 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       }
 
       try {
-        if (mode === "nlq") {
-          const commands = runNLQ(prompt, scope);
-          if (commands.length === 0) {
-            store.setError(
-              "No NLQ rule matched this prompt. Try 'Top 10 customers by revenue'.",
-            );
-            return;
+        if (mode === "search") {
+          const next = engineRef.current?.search(prompt);
+          if (next) {
+            latestChartIntentRef.current = null;
+            syncDerivedState(next);
           }
         } else {
-          try {
-            const result = await runAIQueryDetailed(prompt, provider, scope);
-            const commands = result.commands;
-            if (commands.length === 0) {
+          const result = await runAIQueryDetailed(prompt, provider, scope);
+
+          const hasNoExecutableCommands = result.errors.some((message) =>
+            message.toLowerCase().includes("no executable commands"),
+          );
+
+          if (hasNoExecutableCommands || result.commands.length === 0) {
+            if (allowNLQFallback) {
               const fallbackCommands = runNLQ(prompt, scope);
               if (fallbackCommands.length === 0) {
-                throw new Error(
-                  "AI returned no executable commands, and NLQ fallback also failed.",
-                );
+                store.setError("AI returned no executable commands.");
+                return;
               }
-              store.setError(
-                "AI returned no commands. Applied deterministic NLQ fallback.",
-              );
-            } else if (result.errors.length > 0) {
-              store.setError(
-                `AI response warnings: ${result.errors.slice(0, 2).join(" ")}`,
-              );
-            }
-          } catch (aiError) {
-            const fallbackCommands = runNLQ(prompt, scope);
-            if (fallbackCommands.length > 0) {
-              const message =
-                aiError instanceof Error ? aiError.message : "AI query failed.";
-              store.setError(`${message} Applied deterministic NLQ fallback.`);
+              store.setError("AI returned no commands. Applied deterministic NLQ fallback.");
             } else {
-              throw aiError;
+              store.setError("AI returned no executable commands.");
+              return;
             }
+          } else if (result.errors.length > 0) {
+            store.setError(`AI response warnings: ${result.errors.slice(0, 2).join(" ")}`);
           }
         }
 
-        store.addHistory({
-          id: createHistoryId(),
-          prompt,
-          mode,
-          scope,
-          provider,
-          timestamp: new Date().toISOString(),
-        });
-        onQueryHistoryChange?.(gridStore.getState().queryHistory);
+        if (mode === "ai") {
+          store.addHistory({
+            id: createHistoryId(),
+            prompt,
+            mode,
+            scope,
+            provider,
+            timestamp: new Date().toISOString(),
+          });
+          onQueryHistoryChange?.(gridStore.getState().queryHistory);
+        }
       } catch (queryError) {
-        store.setError(
-          queryError instanceof Error ? queryError.message : "Query execution failed.",
-        );
+        if (mode === "ai" && allowNLQFallback) {
+          const fallbackCommands = runNLQ(prompt, scope);
+          if (fallbackCommands.length > 0) {
+            const message =
+              queryError instanceof Error ? queryError.message : "AI query failed.";
+            store.setError(`${message} Applied deterministic NLQ fallback.`);
+          } else {
+            store.setError(
+              queryError instanceof Error ? queryError.message : "Query execution failed.",
+            );
+          }
+        } else {
+          store.setError(
+            queryError instanceof Error ? queryError.message : "Query execution failed.",
+          );
+        }
       } finally {
-        store.setLoading(false);
+        if (mode === "ai") {
+          store.setLoading(false);
+        }
       }
     },
-    [gridStore, onQueryHistoryChange, runAIQueryDetailed, runNLQ],
+    [
+      allowNLQFallback,
+      gridStore,
+      onQueryHistoryChange,
+      runAIQueryDetailed,
+      runNLQ,
+      syncDerivedState,
+    ],
   );
 
-  const activeGroupColumn = useMemo(() => {
-    return snapshot.commands
-      .filter((command): command is Extract<GridCommand, { type: "group" }> =>
-        command.type === "group",
-      )
-      .at(-1)?.column;
+  const activeGroupColumns = useMemo(() => {
+    const columns: string[] = [];
+
+    snapshot.commands.forEach((command) => {
+      if (command.type !== "group") return;
+      const normalized = command.column.trim().toLowerCase();
+      if (!normalized) return;
+      const existingIndex = columns.findIndex(
+        (column) => column.toLowerCase() === normalized,
+      );
+      if (existingIndex >= 0) {
+        columns.splice(existingIndex, 1);
+      }
+      columns.push(command.column);
+    });
+
+    return columns;
   }, [snapshot.commands]);
 
   const filteredRawRows = useMemo(() => {
@@ -629,24 +781,71 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       (command): command is Extract<GridCommand, { type: "filter" }> =>
         command.type === "filter",
     );
-    if (filterCommands.length === 0) return snapshot.rawRows;
+    const searchCommand = snapshot.commands
+      .filter((command): command is Extract<GridCommand, { type: "search" }> => command.type === "search")
+      .at(-1);
 
-    return snapshot.rawRows.filter((row) =>
-      filterCommands.every((command) =>
-        evaluateFilter(row, command.column, command.operator, command.value),
-      ),
-    );
-  }, [snapshot.commands, snapshot.rawRows]);
+    let rows = snapshot.rawRows;
+
+    if (filterCommands.length > 0) {
+      rows = rows.filter((row) =>
+        filterCommands.every((command) =>
+          evaluateFilter(row, command.column, command.operator, command.value),
+        ),
+      );
+    }
+
+    const query = searchCommand?.query?.trim() ?? "";
+    if (query.length > 0) {
+      const tokens = query
+        .split(/\s+/g)
+        .map((token) => token.trim().toLowerCase())
+        .filter(Boolean);
+
+      const columnsToSearch = (() => {
+        const candidates =
+          Array.isArray(searchCommand?.columns) && searchCommand.columns.length > 0
+            ? searchCommand.columns
+            : stableSchema.map((column) => column.name);
+
+        return candidates.filter((column) => {
+          const key = column.trim();
+          if (!key) return false;
+          if (key === "children") return false;
+          if (key.startsWith("__")) return false;
+          return true;
+        });
+      })();
+
+      rows = rows.filter((row) => {
+        if (tokens.length === 0) return true;
+        const haystack = columnsToSearch
+          .map((column) => row[column])
+          .filter((value) => value !== null && value !== undefined)
+          .map((value) => (value instanceof Date ? value.toISOString() : String(value)))
+          .join(" ")
+          .toLowerCase();
+
+        return tokens.every((token) => haystack.includes(token));
+      });
+    }
+
+    return rows;
+  }, [snapshot.commands, snapshot.rawRows, stableSchema]);
 
   const groupedTreeRows = useMemo(() => {
-    if (!useGroupTree || !activeGroupColumn) return null;
+    if (!useGroupTree || activeGroupColumns.length === 0) return null;
+
+    const groupColumns = activeGroupColumns;
+    const leafGroupColumn = groupColumns[groupColumns.length - 1];
+    const labelColumnKey = String(baseColumns[0]?.key ?? leafGroupColumn ?? "");
 
     const aggregateCommands = snapshot.commands.filter(
       (command): command is Extract<GridCommand, { type: "aggregate" }> =>
         command.type === "aggregate",
     );
-    const summaryFieldSet = new Set<string>([
-      activeGroupColumn,
+    const detailExcludeKeys = new Set<string>([
+      ...groupColumns,
       "count",
       ...aggregateCommands.flatMap((command) => [
         command.column,
@@ -654,58 +853,154 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       ]),
     ]);
 
-    return snapshot.rows.map((groupRow, groupIndex) => {
-      const groupValue = String(groupRow[activeGroupColumn] ?? "(empty)");
-      const parentId = `group:${activeGroupColumn}:${groupValue}:${groupIndex}`;
+    const toGroupKey = (row: GridRow): string => {
+      return groupColumns
+        .map((column) => {
+          const value = String(row[column] ?? "(empty)");
+          return `${encodeURIComponent(column)}=${encodeURIComponent(value)}`;
+        })
+        .join("::");
+    };
 
-      const children = filteredRawRows
-        .filter(
-          (row) =>
-            String(row[activeGroupColumn] ?? "(empty)") === groupValue,
-        )
-        .map((row, childIndex) => {
-          const detailText = formatRowDetails(row, baseColumns, summaryFieldSet);
-          const childRow: GridRow = {
-            ...row,
-            __treeNodeId: `${parentId}:child:${childIndex}`,
-            __rowDetails: detailText,
-          };
+    const leafKeys = new Set<string>();
+    snapshot.rows.forEach((row) => {
+      leafKeys.add(toGroupKey(row));
+    });
 
-          aggregateCommands.forEach((command) => {
-            const metricKey = `${command.fn}_${command.column}`;
-            childRow[metricKey] = row[command.column];
-          });
+    const rawRowsByLeafKey = new Map<string, GridRow[]>();
+    filteredRawRows.forEach((row) => {
+      const key = toGroupKey(row);
+      if (!leafKeys.has(key)) return;
+      const existing = rawRowsByLeafKey.get(key);
+      if (existing) {
+        existing.push(row);
+      } else {
+        rawRowsByLeafKey.set(key, [row]);
+      }
+    });
 
-          return childRow;
+    type TreeRow = GridRow & { children?: GridRow[] };
+    const roots: TreeRow[] = [];
+    const nodeByPath = new Map<string, TreeRow>();
+    const leafKeysByPath = new Map<string, Set<string>>();
+
+    const registerLeafKey = (path: string, leafKey: string) => {
+      const existing = leafKeysByPath.get(path);
+      if (existing) {
+        existing.add(leafKey);
+        return;
+      }
+      leafKeysByPath.set(path, new Set([leafKey]));
+    };
+
+    const createGroupLabel = (column: string, value: string): string => {
+      if (!labelColumnKey) return value;
+      if (labelColumnKey.toLowerCase() === column.toLowerCase()) return value;
+      return `${prettifyLabel(column)}: ${value}`;
+    };
+
+    snapshot.rows.forEach((leafRow, leafIndex) => {
+      const leafKey = toGroupKey(leafRow);
+      const pathValues: Record<string, string> = {};
+      let parentPath = "";
+      let parentNode: TreeRow | null = null;
+
+      for (let level = 0; level < groupColumns.length; level += 1) {
+        const column = groupColumns[level];
+        const value = String(leafRow[column] ?? "(empty)");
+        pathValues[column] = value;
+
+        const token = `${encodeURIComponent(column)}=${encodeURIComponent(value)}`;
+        const path = parentPath ? `${parentPath}::${token}` : token;
+
+        registerLeafKey(path, leafKey);
+
+        let node = nodeByPath.get(path);
+        if (!node) {
+          const isLeaf = level === groupColumns.length - 1;
+          const base: GridRow = isLeaf ? { ...leafRow } : { ...pathValues };
+          const label = createGroupLabel(column, value);
+
+          base[labelColumnKey] = label;
+          if (leafGroupColumn && leafGroupColumn !== labelColumnKey) {
+            base[leafGroupColumn] = isLeaf ? base[leafGroupColumn] : label;
+          }
+
+          base.__rgGroupHeader = true;
+          base.__rgGroupColumn = column;
+          base.__rgGroupValue = value;
+          base.__rgGroupLevel = level;
+          base.__rgGroupPath = path;
+          base.__treeNodeId = `group:${path}:${leafIndex}`;
+          base.__rowDetails = undefined;
+
+          node = {
+            ...base,
+            children: [],
+          } as TreeRow;
+
+          nodeByPath.set(path, node);
+          if (parentNode) {
+            parentNode.children ??= [];
+            parentNode.children.push(node);
+          } else {
+            roots.push(node);
+          }
+        }
+
+        parentNode = node;
+        parentPath = path;
+      }
+
+      const leafNode = parentNode;
+      if (!leafNode) return;
+
+      const rawChildren = rawRowsByLeafKey.get(leafKey) ?? [];
+      leafNode.children = rawChildren.map((row, childIndex) => {
+        const detailText = formatRowDetails(row, baseColumns, detailExcludeKeys);
+        const childRow: GridRow = {
+          ...row,
+          __treeNodeId: `${leafNode.__treeNodeId}:child:${childIndex}`,
+          __rowDetails: detailText,
+        };
+
+        aggregateCommands.forEach((command) => {
+          const metricKey = `${command.fn}_${command.column}`;
+          childRow[metricKey] = row[command.column];
         });
 
-      const parentSummary: GridRow = Object.entries(groupRow).reduce<GridRow>(
-        (acc, [key, value]) => {
-          if (summaryFieldSet.has(key)) {
-            acc[key] = value;
-            return acc;
-          }
-
-          if (typeof value === "string" && value.includes(",")) {
-            acc[key] = undefined;
-            return acc;
-          }
-
-          acc[key] = value;
-          return acc;
-        },
-        {},
-      );
-
-      return {
-        ...parentSummary,
-        __treeNodeId: parentId,
-        __rowDetails: undefined,
-        children,
-      };
+        return childRow as TreeRow;
+      });
     });
+
+    const computeBucketRows = (path: string): GridRow[] => {
+      const leafSet = leafKeysByPath.get(path);
+      if (!leafSet) return [];
+      const bucket: GridRow[] = [];
+      leafSet.forEach((leafKey) => {
+        const rows = rawRowsByLeafKey.get(leafKey);
+        if (rows) bucket.push(...rows);
+      });
+      return bucket;
+    };
+
+    nodeByPath.forEach((node, path) => {
+      const bucketRows = computeBucketRows(path);
+      node.count = bucketRows.length;
+
+      aggregateCommands.forEach((command) => {
+        const metricValue = aggregateValues(bucketRows, command.column, command.fn);
+        const metricKey = `${command.fn}_${command.column}`;
+        node[metricKey] = metricValue;
+        if (!Object.prototype.hasOwnProperty.call(node, command.column)) {
+          node[command.column] = metricValue;
+        }
+      });
+    });
+
+    return roots;
   }, [
-    activeGroupColumn,
+    activeGroupColumns,
     baseColumns,
     filteredRawRows,
     snapshot.commands,
@@ -728,17 +1023,41 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
 
   const displayRows = groupedTreeRows ?? snapshot.rows;
 
-  const runInsightsManually = useCallback((): InsightReport => {
-    const insightsPluginApi = insightsPluginRef.current;
-    if (!insightsPluginApi) {
-      throw new Error("Insights plugin is not installed.");
-    }
-    const report = insightsPluginApi.analyze(filteredRawRows);
+  const runInsightsManually = useCallback(async (): Promise<InsightReport | null> => {
     const store = gridStore.getState();
-    store.setInsights(report);
-    setInsightsVisible(true);
-    return report;
-  }, [filteredRawRows, gridStore]);
+    store.setError(null);
+
+    if (querySettings.mode !== "ai") {
+      store.setError("Enable AI Query Engine to generate insights.");
+      return null;
+    }
+
+    setInsightsLoading(true);
+
+    try {
+      const report = await generateInsightsWithAI(filteredRawRows, stableSchema, {
+        provider: querySettings.provider,
+        providerManager: aiProviderManager,
+      });
+      store.setInsights(report);
+      onInsightsChange?.(report);
+      setInsightsVisible(true);
+      return report;
+    } catch (error) {
+      store.setError(error instanceof Error ? error.message : "Insights generation failed.");
+      return null;
+    } finally {
+      setInsightsLoading(false);
+    }
+  }, [
+    filteredRawRows,
+    gridStore,
+    onInsightsChange,
+    querySettings.mode,
+    querySettings.provider,
+    stableSchema,
+    aiProviderManager,
+  ]);
 
   const runChartManually = useCallback(
     (preferredType: ChartType = "bar"): ChartConfig | null => {
@@ -768,8 +1087,14 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     store.setError(null);
 
     try {
+      if (querySettings.mode !== "ai") {
+        store.setError("Enable AI Query Engine to explain the dataset.");
+        return null;
+      }
+
       const explanation = await explainDatasetWithAI(filteredRawRows, stableSchema, {
         provider: querySettings.provider,
+        providerManager: aiProviderManager,
       });
       setDatasetExplanation(explanation);
       setDatasetExplainVisible(true);
@@ -782,64 +1107,63 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     } finally {
       setDatasetExplainLoading(false);
     }
-  }, [filteredRawRows, gridStore, querySettings.provider, stableSchema]);
+  }, [filteredRawRows, gridStore, querySettings.mode, querySettings.provider, stableSchema, aiProviderManager]);
 
-  useEffect(() => {
-    let cancelled = false;
-    setSuggestionsLoading(true);
+  const resolvedQuickPrompts = useMemo(() => {
+    if (!showQueryInput) return [];
+    if (!aiModeAvailable) return [];
+    if (querySettings.mode !== "ai") return [];
 
-    generateQuerySuggestions(data, stableSchema, {
-      provider: querySettings.provider,
-      includeAI: querySettings.mode === "ai",
-    })
-      .then((suggestions) => {
-        if (cancelled) return;
-        setGeneratedSuggestions(suggestions);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setGeneratedSuggestions([]);
-      })
-      .finally(() => {
-        if (cancelled) return;
-        setSuggestionsLoading(false);
-      });
+    const configured =
+      quickPrompts !== undefined
+        ? quickPrompts
+        : promptSuggestions !== undefined
+          ? promptSuggestions
+          : undefined;
 
-    return () => {
-      cancelled = true;
-    };
-  }, [data, querySettings.mode, querySettings.provider, stableSchema]);
+    if (Array.isArray(configured)) {
+      return normalizePromptList(configured, 10);
+    }
 
-  const allSuggestions = useMemo(
-    () => mergeSuggestions(promptSuggestions, generatedSuggestions),
-    [generatedSuggestions, promptSuggestions],
-  );
+    return [];
+  }, [
+    aiModeAvailable,
+    promptSuggestions,
+    querySettings.mode,
+    quickPrompts,
+    showQueryInput,
+  ]);
 
   const runSuggestionPrompt = useCallback(
     async (prompt: string) => {
       if (loading) return;
+      if (!aiModeAvailable) return;
       await onSubmitQuery({
         prompt,
-        mode: querySettings.mode,
+        mode: "ai",
         scope: querySettings.scope,
         provider: querySettings.provider,
       });
     },
-    [loading, onSubmitQuery, querySettings.mode, querySettings.provider, querySettings.scope],
+    [aiModeAvailable, loading, onSubmitQuery, querySettings.provider, querySettings.scope],
   );
 
   const groupedFocusColumns = useMemo<TableColumn<GridRow>[] | null>(() => {
-    if (!groupedTreeRows || !activeGroupColumn) return null;
+    if (!useGroupedFocusColumns) return null;
+    if (!groupedTreeRows) return null;
 
     const labelByKey = new Map<string, string>();
     baseColumns.forEach((column) => {
       labelByKey.set(String(column.key), column.label);
     });
 
+    const labelKey = String(baseColumns[0]?.key ?? activeGroupColumns[0] ?? "");
+    if (!labelKey) return null;
+
     const columns: TableColumn<GridRow>[] = [
       {
-        key: activeGroupColumn,
-        label: labelByKey.get(activeGroupColumn) ?? prettifyLabel(activeGroupColumn),
+        key: labelKey,
+        label: "Group",
         sortable: true,
         resizable: true,
       },
@@ -869,8 +1193,7 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       });
     });
 
-    const hasAggregateMetrics = aggregateCommands.length > 0;
-    if (!hasAggregateMetrics && snapshot.rows.some((row) => typeof row.count === "number")) {
+    if (snapshot.rows.some((row) => typeof row.count === "number")) {
       columns.push({
         key: "count",
         label: "Count",
@@ -888,7 +1211,62 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     });
 
     return columns;
-  }, [activeGroupColumn, baseColumns, groupedTreeRows, snapshot.commands, snapshot.rows]);
+  }, [
+    activeGroupColumns,
+    baseColumns,
+    groupedTreeRows,
+    snapshot.commands,
+    snapshot.rows,
+    useGroupedFocusColumns,
+  ]);
+
+  const groupHeaderPlugin = useMemo<FeaturePlugin<GridRow>>(() => {
+    const aggregateCommands = snapshot.commands.filter(
+      (command): command is Extract<GridCommand, { type: "aggregate" }> =>
+        command.type === "aggregate",
+    );
+
+    const metricKeySet = new Set<string>();
+    aggregateCommands.forEach((command) => {
+      metricKeySet.add(command.column);
+      metricKeySet.add(`${command.fn}_${command.column}`);
+    });
+
+    if (
+      aggregateCommands.length === 0 &&
+      snapshot.rows.some((row) => typeof row.count === "number")
+    ) {
+      metricKeySet.add("count");
+    }
+
+    const labelColumnKey =
+      groupedFocusColumns?.[0]?.key !== undefined
+        ? String(groupedFocusColumns[0].key)
+        : String(baseColumns[0]?.key ?? "");
+
+    return {
+      name: "rgGridGroupHeaders",
+      onCellRender: (ctx) => {
+        const original = ctx.row as Record<string, unknown>;
+        if (original.__rgGroupHeader !== true) return;
+
+        const isLabelColumn = ctx.columnKey === labelColumnKey;
+        const isMetricColumn = metricKeySet.has(ctx.columnKey);
+        const className =
+          "font-semibold text-[var(--rg-text-primary)] bg-[var(--rg-bg-muted)]";
+
+        if (isLabelColumn || isMetricColumn) {
+          return { className, blockEdit: true };
+        }
+
+        return {
+          className,
+          blockEdit: true,
+          render: () => null,
+        };
+      },
+    };
+  }, [baseColumns, groupedFocusColumns, snapshot.commands, snapshot.rows]);
 
   useImperativeHandle(
     ref,
@@ -902,6 +1280,13 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       },
       filter: (column, operator, value) => {
         const next = engineRef.current?.filter(column, operator, value);
+        if (next) {
+          latestChartIntentRef.current = null;
+          syncDerivedState(next);
+        }
+      },
+      search: (query, columns) => {
+        const next = engineRef.current?.search(query, columns);
         if (next) {
           latestChartIntentRef.current = null;
           syncDerivedState(next);
@@ -939,6 +1324,10 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
         runAIQuery(prompt, provider, scope),
       setAIProvider: (provider) => {
         aiPluginRef.current?.setProvider(provider);
+        setQuerySettings((current) => ({
+          ...current,
+          provider,
+        }));
       },
       clearCommands: () => {
         const next = engineRef.current?.clearCommands();
@@ -953,7 +1342,7 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
         onQueryHistoryChange?.([]);
       },
       generateChart: (preferredType = "bar") => runChartManually(preferredType),
-      runInsights: () => runInsightsManually(),
+      runInsights: async () => runInsightsManually(),
       explainDataset: async () => runExplainDatasetManually(),
       getChart: () => gridStore.getState().chart,
       getInsights: () => gridStore.getState().insights,
@@ -986,79 +1375,112 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
         baseColumns,
         displayRows,
         groupedTreeRows ? false : compactForAggregates,
+        includeDynamicColumns,
       );
     },
-    [baseColumns, displayRows, groupedFocusColumns, groupedTreeRows, snapshot.commands],
+    [
+      baseColumns,
+      displayRows,
+      groupedFocusColumns,
+      groupedTreeRows,
+      includeDynamicColumns,
+      snapshot.commands,
+    ],
   );
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-slate-200 bg-gradient-to-r from-slate-900 to-slate-800 p-4 text-white shadow-sm">
-        <div className="text-lg font-semibold">{title}</div>
-        <div className="mt-1 text-sm text-slate-200">
-          Natural language analytics with deterministic command execution.
-        </div>
-        <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-300">
-          <span>Total rows: {snapshot.summary.totalRows.toLocaleString()}</span>
-          <span>Visible rows: {snapshot.rows.length.toLocaleString()}</span>
-          <span>Commands: {snapshot.commands.length}</span>
-          <span>Selection: {snapshot.selectedRowIds.length}</span>
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {showCharts ? (
+      {showHeader ? (
+        <div className="rounded-xl border border-slate-200 bg-gradient-to-r from-slate-900 to-slate-800 p-4 text-white shadow-sm">
+          <div className="text-lg font-semibold">{title}</div>
+          <div className="mt-1 text-sm text-slate-200">
+            Natural language analytics with deterministic command execution.
+          </div>
+          <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-300">
+            <span>Total rows: {snapshot.summary.totalRows.toLocaleString()}</span>
+            <span>Visible rows: {snapshot.rows.length.toLocaleString()}</span>
+            <span>Commands: {snapshot.commands.length}</span>
+            <span>Selection: {snapshot.selectedRowIds.length}</span>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {showCharts ? (
+              <button
+                type="button"
+                onClick={() => {
+                  runChartManually();
+                }}
+                disabled={loading || snapshot.rows.length === 0}
+                className="rounded-md border border-slate-200/50 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {chartVisible ? "Refresh Chart" : "Generate Chart"}
+              </button>
+            ) : null}
+            {showInsights ? (
+              <button
+                type="button"
+                onClick={() => {
+                  void runInsightsManually();
+                }}
+                disabled={loading || insightsLoading || snapshot.rows.length === 0 || querySettings.mode !== "ai"}
+                title={
+                  !aiModeAvailable
+                    ? "AI mode is disabled for this grid."
+                    : querySettings.mode !== "ai"
+                      ? "Switch to AI Query Engine to enable insights."
+                    : undefined
+                }
+                className="rounded-md border border-slate-200/50 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {insightsLoading
+                  ? "Generating..."
+                  : insightsVisible
+                    ? "Refresh Insights"
+                    : "Run Insights"}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => {
-                runChartManually();
+                void runExplainDatasetManually();
               }}
-              disabled={loading || snapshot.rows.length === 0}
+              disabled={loading || datasetExplainLoading || filteredRawRows.length === 0 || querySettings.mode !== "ai"}
+              title={
+                !aiModeAvailable
+                  ? "AI mode is disabled for this grid."
+                  : querySettings.mode !== "ai"
+                    ? "Switch to AI Query Engine to enable dataset explanation."
+                  : undefined
+              }
               className="rounded-md border border-slate-200/50 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {chartVisible ? "Refresh Chart" : "Generate Chart"}
+              {datasetExplainLoading
+                ? "Explaining..."
+                : datasetExplainVisible
+                  ? "Refresh Explanation"
+                  : "Explain Dataset"}
             </button>
-          ) : null}
-          {showInsights ? (
-            <button
-              type="button"
-              onClick={runInsightsManually}
-              disabled={loading || snapshot.rows.length === 0}
-              className="rounded-md border border-slate-200/50 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {insightsVisible ? "Refresh Insights" : "Run Insights"}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              void runExplainDatasetManually();
-            }}
-            disabled={loading || datasetExplainLoading || filteredRawRows.length === 0}
-            className="rounded-md border border-slate-200/50 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {datasetExplainLoading
-              ? "Explaining..."
-              : datasetExplainVisible
-                ? "Refresh Explanation"
-                : "Explain Dataset"}
-          </button>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {showQueryInput ? (
         <>
           <AiQueryInput
             loading={loading}
-            defaultMode={defaultQueryMode}
+            modes={resolvedQueryModes}
+            defaultMode={resolvedDefaultQueryMode}
             defaultScope={defaultPromptScope}
             history={queryHistory}
             provider={defaultProvider}
+            providers={aiProviderManager?.listProviders()}
             suggestions={[]}
             onSubmit={onSubmitQuery}
             onSettingsChange={setQuerySettings}
           />
           <AiSuggestions
-            suggestions={allSuggestions}
-            loading={suggestionsLoading}
+            suggestions={resolvedQuickPrompts}
+            title="Quick prompts"
+            loading={false}
             onSelect={(suggestion) => {
               void runSuggestionPrompt(suggestion);
             }}
@@ -1076,12 +1498,14 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
         data={displayRows}
         columns={viewColumns}
         tree={treeConfig}
+        plugins={[groupHeaderPlugin]}
         defaultPageSize={defaultPageSize}
         pagination
         sortable
         resizable
         rowReorderable={false}
         showThemeSwitch={false}
+        showSearchInput={false}
         getRowId={getRowId}
         handleRowClicked={(row, index) => {
           const next = engineRef.current?.toggleRowSelection(getRowId(row, index));
@@ -1092,53 +1516,206 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
         }}
       />
 
-      {datasetExplainVisible && datasetExplanation ? (
+      {showDatasetExplanation && datasetExplainVisible && datasetExplanation ? (
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h3 className="mb-3 text-sm font-semibold text-slate-800">
-            Dataset Explanation ({datasetExplanation.source.toUpperCase()})
-          </h3>
-          <ul className="mb-4 space-y-1 text-sm text-slate-700">
-            {datasetExplanation.analysis.map((line, index) => (
-              <li key={`analysis-${index}`} className="rounded-md bg-slate-50 px-3 py-2">
-                {line}
-              </li>
-            ))}
-          </ul>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-800">Dataset explanation</h3>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span className="rounded-full bg-slate-100 px-2 py-0.5">
+                Source: {datasetExplanation.source.toUpperCase()}
+              </span>
+              <span className="rounded-full bg-slate-100 px-2 py-0.5">
+                Rows: {datasetExplanation.summary.totalRows.toLocaleString()}
+              </span>
+              {(datasetExplanation.keyMetrics ?? []).map((metric) => {
+                if (metric.stat === "rowCount") {
+                  return (
+                    <span
+                      key={`metric-${metric.label}`}
+                      className="rounded-full bg-slate-100 px-2 py-0.5"
+                    >
+                      {metric.label}: {datasetExplanation.summary.totalRows.toLocaleString()}
+                    </span>
+                  );
+                }
+
+                const column = metric.column;
+                if (!column) return null;
+                const profile = datasetExplanation.summary.columns.find(
+                  (entry) => entry.column.toLowerCase() === column.toLowerCase(),
+                );
+                const stats = profile?.stats;
+                if (!stats) return null;
+
+                const value =
+                  metric.stat === "sum"
+                    ? stats.sum
+                    : metric.stat === "avg"
+                      ? stats.avg
+                      : metric.stat === "min"
+                        ? stats.min
+                        : stats.max;
+                const formatted = Number.isFinite(value)
+                  ? Number.isInteger(value)
+                    ? value.toLocaleString()
+                    : value.toFixed(2)
+                  : "-";
+
+                return (
+                  <span
+                    key={`metric-${metric.stat}-${column}`}
+                    className="rounded-full bg-slate-100 px-2 py-0.5"
+                    title={`${metric.stat}(${column})`}
+                  >
+                    {metric.label}: {formatted}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="grid gap-4 md:grid-cols-2">
             <div>
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Revenue by country
+                Overview
               </div>
               <ul className="space-y-1 text-sm text-slate-700">
-                {datasetExplanation.summary.revenueByCountry.slice(0, 6).map((entry) => (
-                  <li key={`country-${entry.key}`} className="flex justify-between rounded bg-slate-50 px-2 py-1">
-                    <span>{entry.key}</span>
-                    <span>{entry.revenue.toLocaleString()}</span>
-                  </li>
+                {datasetExplanation.overview.map((line, index) => (
+                  <li key={`overview-${index}`}>{line}</li>
                 ))}
               </ul>
             </div>
 
             <div>
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Revenue by quarter
+                Key takeaways
               </div>
               <ul className="space-y-1 text-sm text-slate-700">
-                {datasetExplanation.summary.revenueByQuarter.slice(0, 6).map((entry) => (
-                  <li key={`quarter-${entry.key}`} className="flex justify-between rounded bg-slate-50 px-2 py-1">
-                    <span>{entry.key}</span>
-                    <span>{entry.revenue.toLocaleString()}</span>
+                {datasetExplanation.analysis.map((line, index) => (
+                  <li
+                    key={`analysis-${index}`}
+                    className="rounded-md bg-slate-50 px-3 py-2"
+                  >
+                    {line}
                   </li>
                 ))}
               </ul>
             </div>
           </div>
+
+          {datasetExplanation.highlights && datasetExplanation.highlights.length > 0 ? (
+            <div className="mt-4">
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Highlights
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {datasetExplanation.highlights.map((highlight) => {
+                  const breakdown = datasetExplanation.summary.candidateBreakdowns.find(
+                    (item) => item.id === highlight.breakdownId,
+                  );
+                  if (!breakdown) return null;
+
+                  const caption =
+                    breakdown.agg === "count"
+                      ? `count by ${breakdown.dimension}`
+                      : `${breakdown.agg}(${breakdown.metric ?? "value"}) by ${breakdown.dimension}`;
+                  const topN = highlight.topN ?? 6;
+
+                  return (
+                    <div
+                      key={highlight.breakdownId}
+                      className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-semibold text-slate-800">
+                            {highlight.title}
+                          </div>
+                          <div className="text-xs text-slate-500">{caption}</div>
+                        </div>
+                      </div>
+
+                      {highlight.note ? (
+                        <div className="mt-2 text-sm text-slate-700">{highlight.note}</div>
+                      ) : null}
+
+                      <ul className="mt-3 space-y-1 text-sm text-slate-700">
+                        {breakdown.rows.slice(0, topN).map((row) => (
+                          <li
+                            key={`${highlight.breakdownId}-${row.key}`}
+                            className="flex items-center justify-between rounded bg-slate-50 px-2 py-1"
+                          >
+                            <span className="truncate">{row.key}</span>
+                            <span className="tabular-nums">
+                              {Number.isInteger(row.value)
+                                ? row.value.toLocaleString()
+                                : row.value.toFixed(2)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {datasetExplanation.columns.length > 0 ? (
+            <div className="mt-4 border-t border-slate-100 pt-4">
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Column notes
+              </div>
+              <div className="grid gap-2 md:grid-cols-2">
+                {datasetExplanation.columns.map((column) => (
+                  <div
+                    key={column.column}
+                    className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2"
+                  >
+                    <div className="text-xs font-semibold text-slate-700">
+                      {column.column}
+                    </div>
+                    <div className="text-sm text-slate-700">{column.summary}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {datasetExplanation.recommendedQuestions &&
+          datasetExplanation.recommendedQuestions.length > 0 ? (
+            <div className="mt-4 border-t border-slate-100 pt-4">
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Suggested next questions
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {datasetExplanation.recommendedQuestions.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => {
+                      void runSuggestionPrompt(prompt);
+                    }}
+                    className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700 transition hover:bg-blue-100"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
       {showCharts && chartVisible ? <ChartRenderer config={chart} /> : null}
-      {showInsights && insightsVisible ? <InsightsPanel report={insights} /> : null}
+      {showInsights && insightsVisible ? (
+        <InsightsPanel
+          report={insights}
+          onRunQuery={(prompt) => {
+            void runSuggestionPrompt(prompt);
+          }}
+        />
+      ) : null}
     </div>
   );
 });

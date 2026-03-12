@@ -118,6 +118,7 @@ export { default as AnalyticsRGGrid } from "./components/RGGrid";
 export type {
   RGGridProps as AnalyticsRGGridProps,
   RGGridApi,
+  RGGridAIConfig,
 } from "./components/RGGrid";
 export { default as AiQueryInput } from "./components/AiQueryInput";
 export type {
@@ -205,8 +206,19 @@ export type {
   QueryScope,
   QueryHistoryItem as AIQueryHistoryItem,
 } from "./plugins/aiQueryPlugin";
-export { createNLQPlugin, parseNLQPrompt, nlqPlugin } from "./plugins/nlqPlugin";
-export type { NLQParseContext, NLQParseResult, NLQPlugin } from "./plugins/nlqPlugin";
+export {
+  buildNLQValueHints,
+  createNLQPlugin,
+  parseNLQPrompt,
+  nlqPlugin,
+} from "./plugins/nlqPlugin";
+export type {
+  BuildNLQValueHintsOptions,
+  NLQParseContext,
+  NLQParseResult,
+  NLQPlugin,
+  NLQValueHint,
+} from "./plugins/nlqPlugin";
 export { createInsightsPlugin, insightsPlugin } from "./plugins/insightsPlugin";
 export type { InsightsPlugin, InsightsPluginOptions } from "./plugins/insightsPlugin";
 export { createChartPlugin, chartPlugin } from "./plugins/chartPlugin";
@@ -223,8 +235,8 @@ export type {
 export { ChartRenderer } from "./charts/chartRenderer";
 export type { ChartRendererProps } from "./charts/chartRenderer";
 
-export { generateInsights } from "./insights/insightEngine";
-export type { InsightReport } from "./insights/insightEngine";
+export { generateInsights, generateInsightsWithAI } from "./insights/insightEngine";
+export type { GenerateInsightsWithAIOptions, InsightReport } from "./insights/insightEngine";
 export { detectAnomalies } from "./insights/anomalyDetector";
 export type { Anomaly, AnomalyType } from "./insights/anomalyDetector";
 export {
@@ -236,7 +248,11 @@ export type {
   DatasetExplanation,
   ColumnExplanation,
   DatasetSummary,
-  RevenueBreakdown,
+  DatasetColumnProfile,
+  CandidateBreakdown,
+  BreakdownRow,
+  DatasetKeyMetric,
+  DatasetHighlight,
   ExplainDatasetOptions,
 } from "./insights/explainDataset";
 

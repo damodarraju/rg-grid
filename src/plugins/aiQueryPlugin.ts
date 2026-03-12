@@ -114,14 +114,30 @@ export const createAIQueryPlugin = (
     const translated = translateAIResponse(rawResponse, options.schema);
 
     const previousCommands = options.getCurrentCommands?.() ?? [];
-    const commands = shouldContinue
+    const mergedCommands = shouldContinue
       ? mergeFollowUpCommands(previousCommands, translated.commands)
       : translated.commands;
 
-    options.executeCommands(commands, {
-      chart: translated.chart,
-      insightHint: translated.insightHint,
-    });
+    const noExecutableCommands = translated.commands.length === 0;
+
+    let commands = mergedCommands;
+
+    if (noExecutableCommands) {
+      const hasError = translated.errors.some((error) =>
+        error.toLowerCase().includes("no executable commands"),
+      );
+      if (!hasError) {
+        translated.errors.push("AI returned no executable commands.");
+      }
+
+      // Avoid clearing the grid when a fresh prompt yields no commands.
+      commands = shouldContinue ? mergedCommands : previousCommands;
+    } else {
+      options.executeCommands(commands, {
+        chart: translated.chart,
+        insightHint: translated.insightHint,
+      });
+    }
 
     const historyItem: QueryHistoryItem = {
       id: createId(),

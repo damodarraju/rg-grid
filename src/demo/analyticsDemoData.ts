@@ -33,6 +33,21 @@ export const analyticsColumns: GridColumnDefinition[] = [
   { key: "profit", label: "Profit", sortable: true, resizable: true },
 ];
 
+export const analyticsLiteColumnOrder = [
+  "product",
+  "country",
+  "orders",
+  "revenue",
+  "quarter",
+] as const;
+
+export const analyticsLiteColumns: GridColumnDefinition[] = analyticsLiteColumnOrder.flatMap(
+  (key) => {
+    const column = analyticsColumns.find((entry) => String(entry.key) === key);
+    return column ? [column] : [];
+  },
+);
+
 type CustomerProfile = {
   customer: string;
   country: string;
@@ -167,41 +182,4 @@ export const createAnalyticsDataset = (rows = 260): AnalyticsRow[] => {
   }
 
   return dataset;
-};
-
-export const demoPromptSets = {
-  generic: [
-    "Top 10 customers by revenue",
-    "Revenue by country",
-    "Show profit by channel",
-    "Only for Q3",
-    "Only for USA",
-    "Sort by profit desc",
-    "Revenue > 25000 and orders >= 20",
-    "Show 20",
-  ],
-  complex: [
-    "Top 5 countries by sum(profit) for Q3 in 2026",
-    "Group by segment and show average revenue",
-    "Show profit by channel for Enterprise customers",
-    "Top 8 customers by profit only for Q4 in 2026",
-    "Compare revenue by product for USA in Q4",
-    "Revenue by region for 2026",
-    "Group by product and show sum revenue",
-    "Where channel equals Partner and revenue > 30000",
-    "Bottom 6 countries by sum(revenue) for Q1",
-  ],
-  followUps: [
-    "Top countries by revenue",
-    "Only for Q3",
-    "Only for Enterprise customers",
-    "And only for 2026",
-    "Now sort by profit desc",
-  ],
-  chartIdeas: [
-    "Show revenue by country as a bar chart",
-    "Revenue by quarter as a line chart",
-    "Profit by channel as a pie chart",
-    "Orders by quarter as an area chart",
-  ],
 };
