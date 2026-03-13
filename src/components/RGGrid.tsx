@@ -86,6 +86,8 @@ export type RGGridProps = {
   /** Show or hide the overview header card (title, stats, built-in actions). */
   showHeader?: boolean;
   showQueryInput?: boolean;
+  /** Show or hide the reset button that returns the grid to its initial state. Defaults to true. */
+  showResetButton?: boolean;
   /** Quick prompts shown under the query bar (AI mode). Pass an empty array to hide. */
   quickPrompts?: string[];
   showInsights?: boolean;
@@ -117,6 +119,7 @@ export type RGGridApi = {
   limit: (value: number) => void;
   execute: (commands: GridCommand[]) => void;
   append: (commands: GridCommand[]) => void;
+  reset: () => void;
   runNLQ: (prompt: string, scope?: PromptScope) => GridCommand[];
   runAIQuery: (
     prompt: string,
@@ -357,6 +360,7 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     defaultPromptScope = "auto",
     showHeader = true,
     showQueryInput = true,
+    showResetButton = true,
     quickPrompts,
     showInsights = true,
     showCharts = true,
@@ -466,6 +470,7 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
   const [datasetExplanation, setDatasetExplanation] = useState<DatasetExplanation | null>(null);
   const [datasetExplainVisible, setDatasetExplainVisible] = useState(false);
   const [datasetExplainLoading, setDatasetExplainLoading] = useState(false);
+  const [resetCounter, setResetCounter] = useState(0);
   const [querySettings, setQuerySettings] = useState<QuerySettings>({
     mode: resolvedDefaultQueryMode,
     scope: defaultPromptScope,
@@ -1148,6 +1153,38 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
     [aiModeAvailable, loading, onSubmitQuery, querySettings.provider, querySettings.scope],
   );
 
+  const resetGrid = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+
+    latestChartIntentRef.current = null;
+    aiPluginRef.current?.clearHistory();
+
+    engine.clearSelection();
+    const next = engine.clearCommands();
+    syncDerivedState(next);
+
+    const store = gridStore.getState();
+    store.reset();
+    onQueryHistoryChange?.([]);
+
+    setInsightsLoading(false);
+    setDatasetExplainLoading(false);
+    setQuerySettings({
+      mode: resolvedDefaultQueryMode,
+      scope: defaultPromptScope,
+      provider: defaultProvider,
+    });
+    setResetCounter((current) => current + 1);
+  }, [
+    defaultPromptScope,
+    defaultProvider,
+    gridStore,
+    onQueryHistoryChange,
+    resolvedDefaultQueryMode,
+    syncDerivedState,
+  ]);
+
   const groupedFocusColumns = useMemo<TableColumn<GridRow>[] | null>(() => {
     if (!useGroupedFocusColumns) return null;
     if (!groupedTreeRows) return null;
@@ -1319,6 +1356,9 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       append: (nextCommands) => {
         executeCommands(nextCommands, undefined, "append");
       },
+      reset: () => {
+        resetGrid();
+      },
       runNLQ: (prompt, scope) => runNLQ(prompt, scope),
       runAIQuery: async (prompt, provider, scope) =>
         runAIQuery(prompt, provider, scope),
@@ -1355,6 +1395,7 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       executeCommands,
       gridStore,
       onQueryHistoryChange,
+      resetGrid,
       runAIQuery,
       runChartManually,
       runExplainDatasetManually,
@@ -1459,6 +1500,16 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
                   ? "Refresh Explanation"
                   : "Explain Dataset"}
             </button>
+            {showResetButton && !showQueryInput ? (
+              <button
+                type="button"
+                onClick={resetGrid}
+                disabled={loading || insightsLoading || datasetExplainLoading}
+                className="rounded-md border border-slate-200/50 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Reset
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -1466,6 +1517,7 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       {showQueryInput ? (
         <>
           <AiQueryInput
+            key={`query-${resetCounter}`}
             loading={loading}
             modes={resolvedQueryModes}
             defaultMode={resolvedDefaultQueryMode}
@@ -1474,6 +1526,7 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
             provider={defaultProvider}
             providers={aiProviderManager?.listProviders()}
             suggestions={[]}
+            onReset={showResetButton ? resetGrid : undefined}
             onSubmit={onSubmitQuery}
             onSettingsChange={setQuerySettings}
           />
@@ -1495,6 +1548,7 @@ export const RGGrid = forwardRef<RGGridApi, RGGridProps>(function RGGrid(
       ) : null}
 
       <AdvancedTable
+        key={`table-${resetCounter}`}
         data={displayRows}
         columns={viewColumns}
         tree={treeConfig}

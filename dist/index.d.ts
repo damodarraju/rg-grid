@@ -647,6 +647,8 @@ type AiQueryInputProps = {
     history?: QueryHistoryEntry[];
     suggestions?: string[];
     searchDebounceMs?: number;
+    showResetButton?: boolean;
+    onReset?: () => void;
     onSubmit: (payload: {
         prompt: string;
         mode: QueryMode;
@@ -911,6 +913,8 @@ type RGGridProps = {
     /** Show or hide the overview header card (title, stats, built-in actions). */
     showHeader?: boolean;
     showQueryInput?: boolean;
+    /** Show or hide the reset button that returns the grid to its initial state. Defaults to true. */
+    showResetButton?: boolean;
     /** Quick prompts shown under the query bar (AI mode). Pass an empty array to hide. */
     quickPrompts?: string[];
     showInsights?: boolean;
@@ -941,6 +945,7 @@ type RGGridApi = {
     limit: (value: number) => void;
     execute: (commands: GridCommand[]) => void;
     append: (commands: GridCommand[]) => void;
+    reset: () => void;
     runNLQ: (prompt: string, scope?: PromptScope) => GridCommand[];
     runAIQuery: (prompt: string, provider?: AIProviderName, scope?: PromptScope) => Promise<GridCommand[]>;
     setAIProvider: (provider: AIProviderName) => void;

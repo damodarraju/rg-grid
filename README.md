@@ -262,6 +262,13 @@ Show clickable prompt chips (plain-English, not SQL) under the query bar:
 - If omitted, no prompts are shown (bring your own quick prompts, or generate them with `generateDeterministicSuggestions(...)`).
 - SQL-looking prompts (e.g. `SELECT ...`) are ignored by the UI.
 
+### Reset
+
+The unified query bar includes a **Reset** button that returns the grid to its initial state (clears commands, selection, and AI query history).
+
+- Hide it with `showResetButton={false}`.
+- Imperative API: `apiRef.current?.reset()`.
+
 ## AI Configuration (API-first)
 
 `AnalyticsRGGrid` is provider-agnostic. Integrate AI by either:
@@ -310,6 +317,73 @@ Return:
 ```
 
 `content` should be JSON text (no HTML) that matches the calling feature contract (query engine / insights / explain dataset).
+
+#### Is this optional?
+
+Yes. You only need an AI completion endpoint if you use **AI mode** or AI-backed features:
+
+- AI query engine (`runAIQuery`)
+- AI insights (`runInsights` / `generateInsightsWithAI`)
+- AI dataset explanation (`explainDataset` / `explainDatasetWithAI`)
+
+If you run search-only mode (`queryModes={["search"]}`) you do not need `/api/ai-complete`.
+
+#### Default implementation in this repo (Next.js)
+
+This demo app includes a reference implementation:
+
+- `pages/api/ai-complete.ts`: validates `{ provider, request }`, calls the selected LLM provider using env vars, returns `{ content }`.
+- `pages/api/ai-env-status.ts`: helper endpoint to confirm which provider keys are configured.
+
+#### Implement your own backend
+
+You can host this anywhere (Next.js, Express, Cloudflare Workers, etc.) as long as you keep the same request/response shape:
+
+- Read `provider` (optional) and `request.systemPrompt` / `request.userPrompt` / `request.schema`.
+- Call your LLM (or route to your internal AI service).
+- Return `200` with `{ "content": "<model output>" }` (string recommended).
+- On failure, return `{ "error": "..." }` with a non-200 status code.
+
+#### Security notes
+
+- Keep API keys **server-side**. Avoid `NEXT_PUBLIC_*` keys for production (they are exposed to the browser in Next.js).
+- Add auth/rate limiting if this endpoint is exposed outside your network.
+
+#### Protected endpoints (API keys / custom headers / cookies)
+
+If your `/api/ai-complete` endpoint is protected, you can still use the built-in HTTP providers:
+
+- **Cookie/session auth (same-origin)**: works by default in browsers (cookies are sent on same-origin requests).
+- **Header auth (e.g. `Authorization`, `x-api-key`)**: build a `ProviderManager` with `createHttpProvider(...)` and pass a `fetchImpl` that injects headers.
+- **Cross-origin cookies**: set `credentials: "include"` in your `fetchImpl` and configure CORS to allow credentials.
+
+Example (inject an API key header):
+
+```ts
+import { ProviderManager, createHttpProvider } from "@rg-grid/rg-grid";
+
+const endpoint = "/api/ai-complete";
+
+const authedFetch: typeof fetch = (input, init) => {
+  return fetch(input, {
+    ...init,
+    headers: {
+      ...(init?.headers ?? {}),
+      "x-api-key": "<your-key>",
+    },
+  });
+};
+
+const providerManager = new ProviderManager({
+  providers: [
+    createHttpProvider("openai", endpoint, authedFetch),
+    createHttpProvider("groq", endpoint, authedFetch),
+    createHttpProvider("gemini", endpoint, authedFetch),
+    createHttpProvider("huggingface", endpoint, authedFetch),
+  ],
+  activeProvider: "openai",
+});
+```
 
 ### AI query JSON contract
 
