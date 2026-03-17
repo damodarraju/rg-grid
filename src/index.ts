@@ -30,6 +30,25 @@ export type {
 // ─── Workflow states ─────────────────────────────────────────────────────────
 export { useWorkflow } from "./hooks/useWorkflow";
 export type { WorkflowConfig, WorkflowApi } from "./hooks/useWorkflow";
+export type {
+  SearchConfig,
+  SearchMode,
+  StandardSearchMatcher,
+  StandardSearchMatcherContext,
+  AISearchConfig,
+  AISearchModelOption,
+  AISearchResult,
+  AISearchGroupedSection,
+  AISearchGroupedRow,
+  AISearchGroupedMetric,
+  AISearchGroupedMetricValue,
+  AISearchUiHints,
+  AISearchRequest,
+  AISearchExecutor,
+  AISearchState,
+  AISearchStatus,
+  AISearchFeaturePluginApi,
+} from "./features/ai/types";
 
 // ─── Plugin system ───────────────────────────────────────────────────────────
 export type {
@@ -60,10 +79,13 @@ export { useFilteringFeaturePlugin } from "./features/filtering/useFilteringFeat
 export { useSortingFeaturePlugin } from "./features/sorting/useSortingFeaturePlugin";
 export { useRowReorderFeaturePlugin } from "./features/reorder/useRowReorderFeaturePlugin";
 export { usePaginationFeaturePlugin } from "./features/pagination/usePaginationFeaturePlugin";
+export { useAISearchFeaturePlugin } from "./features/ai/useAISearchFeaturePlugin";
+export { useAISearchController } from "./features/ai/useAISearchController";
 export { useTreePlugin } from "./plugins/treePlugin";
 export { useRulesPlugin } from "./plugins/rulesPlugin";
 export { useAuditPlugin } from "./plugins/auditPlugin";
 export { useWorkflowPlugin } from "./plugins/workflowPlugin";
+export { useAISearchPlugin } from "./plugins/aiSearchPlugin";
 
 // ─── Legacy aliases (backward compatible) ────────────────────────────────────
 export { default as AdvancedTable } from "./components/advancedTable";

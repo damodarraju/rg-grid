@@ -11,10 +11,13 @@ export type FilteringPluginApi = {
   getTotalCount: () => number;
 };
 
+export type GlobalFilterMatcher<T> = (row: T, query: string) => boolean;
+
 type FilteringPluginOptions<T> = {
   columnFilters: ColumnFilters;
   globalFilter?: string;
   getValue?: (row: T, columnKey: string) => unknown;
+  globalFilterMatcher?: GlobalFilterMatcher<T>;
 };
 
 const arrayItemToFilterValue = (item: unknown): string => {
@@ -44,9 +47,20 @@ const matchesColumnFilters = <T,>(
   });
 };
 
-const matchesGlobalFilter = <T,>(row: T, globalFilter: string): boolean => {
+const matchesGlobalFilter = <T,>(
+  row: T,
+  globalFilter: string,
+  matcher?: GlobalFilterMatcher<T>,
+): boolean => {
   const normalizedQuery = globalFilter.trim().toLowerCase();
   if (!normalizedQuery) return true;
+  if (matcher) {
+    try {
+      return matcher(row, normalizedQuery);
+    } catch {
+      return false;
+    }
+  }
   return flattenObjectValues(row).toLowerCase().includes(normalizedQuery);
 };
 
@@ -98,6 +112,7 @@ export const useFilteringFeaturePlugin = <T,>({
   columnFilters,
   globalFilter = "",
   getValue = defaultGetValue as (row: T, columnKey: string) => unknown,
+  globalFilterMatcher,
 }: FilteringPluginOptions<T>): FeaturePlugin<T> => {
   const statsRef = useRef({
     total: 0,
@@ -119,7 +134,7 @@ export const useFilteringFeaturePlugin = <T,>({
 
         const matchesRow = (row: CoreRow<T>) =>
           matchesColumnFilters(row.original, columnFilters, getValue) &&
-          matchesGlobalFilter(row.original, globalFilter);
+          matchesGlobalFilter(row.original, globalFilter, globalFilterMatcher);
 
         const isTreeModel = rows.some((row) => isTreeCoreRow(row));
         const filteredRows = isTreeModel
@@ -134,6 +149,6 @@ export const useFilteringFeaturePlugin = <T,>({
         getTotalCount: () => statsRef.current.total,
       }),
     }),
-    [columnFilters, getValue, globalFilter],
+    [columnFilters, getValue, globalFilter, globalFilterMatcher],
   );
 };

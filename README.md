@@ -91,6 +91,7 @@ export default function Page() {
 - Column reordering (drag & drop)
 - Row reordering
 - Editable cells
+- Standard + AI search modes
 - URL state sync (`page`, `pageSize`)
 - SSR-safe behavior
 
@@ -101,6 +102,7 @@ export default function Page() {
 - Audit trail
 - Workflow states + transitions
 - Tree / hierarchical rows (accordion)
+- Pluggable AI search executor + model selector
 - Light / Dark theme
 - Token-based design system
 - Imperative plugin API registry
@@ -131,6 +133,76 @@ RGGrid is designed so **features compose cleanly without wrappers**.
 ---
 
 # 🔎 Common Usage Patterns
+
+## AI Search (Toggle + Models + Custom Executor)
+
+```tsx
+import { RGGrid } from "@rg-grid/rg-grid";
+import type { AISearchExecutor } from "@rg-grid/rg-grid";
+
+const aiExecutor: AISearchExecutor<Account> = async ({
+  query,
+  model,
+  rows,
+  columns,
+}) => {
+  const res = await fetch("/api/ai/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, model, rows, columns }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`AI search failed: ${res.status}`);
+  }
+
+  return (await res.json()) as {
+    summary?: string;
+    insights?: string[];
+    matchedRowIds?: Array<string | number>;
+    groupedMetrics?: Array<{
+      groupBy: string;
+      rows: Array<{
+        key: string;
+        count?: number;
+        metrics?: Array<{
+          key: string;
+          label: string;
+          value: number | string | null;
+        }>;
+      }>;
+    }>;
+  };
+};
+
+<RGGrid
+  data={data}
+  columns={columns}
+  search={{
+    defaultMode: "standard",
+    standard: {
+      matcher: (row, query) => row.company.toLowerCase().includes(query),
+    },
+    ai: {
+      enabled: true,
+      defaultModel: "openai/gpt-5-mini",
+      models: [
+        { id: "openai/gpt-5-mini", label: "OpenAI · GPT-5 mini" },
+        { id: "groq/llama-3.3-70b-versatile", label: "Groq · Llama 3.3 70B" },
+        { id: "gemini/gemini-1.5-flash", label: "Gemini · 1.5 Flash" },
+      ],
+      executor: aiExecutor,
+      applyRowFilter: true,
+    },
+  }}
+/>;
+```
+
+`search.standard.matcher` lets you replace the built-in global search logic.
+
+`search.ai.executor` lets you plug in any AI/search backend (OpenAI, internal service, vector search, etc.) while preserving RGGrid plugin composition.
+
+---
 
 ## Rules Engine
 

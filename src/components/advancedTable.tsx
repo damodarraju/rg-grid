@@ -18,6 +18,7 @@ import {
   ChevronsRight,
   ChevronsLeft,
   SearchX,
+  Sparkles,
   GripVertical,
   ChevronDown,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import { useFeaturePipeline, sortFeaturePlugins } from "../hooks/useFeaturePipel
 import {
   useFilteringFeaturePlugin,
   type ColumnFilters,
+  type GlobalFilterMatcher,
 } from "../features/filtering/useFilteringFeaturePlugin";
 import {
   useSortingFeaturePlugin,
@@ -58,6 +60,15 @@ import { adaptLegacyPlugin, isLegacyGridPlugin } from "../plugins/legacyAdapter"
 import { useRulesPlugin } from "../plugins/rulesPlugin";
 import { useAuditPlugin } from "../plugins/auditPlugin";
 import { useWorkflowPlugin } from "../plugins/workflowPlugin";
+import { useAISearchFeaturePlugin } from "../features/ai/useAISearchFeaturePlugin";
+import { useAISearchController } from "../features/ai/useAISearchController";
+import type {
+  AISearchFeaturePluginApi,
+  AISearchGroupedMetric,
+  AISearchModelOption,
+  SearchConfig,
+  SearchMode,
+} from "../features/ai/types";
 
 export type Column<T> = {
   key: keyof T | string;
@@ -101,6 +112,7 @@ export type AdvancedTableProps<T> = {
   getRowId?: (row: T, index: number) => string | number;
   maxBodyHeight?: number | string;
   pagination?: boolean;
+  search?: SearchConfig<T>;
   searchRightSideElement?: ReactElement;
   loading?: boolean;
   handleRowClicked?: (row: T, index: number, router: unknown) => void;
@@ -259,6 +271,171 @@ const getUrlParams = () => {
   };
 };
 
+const DEFAULT_AI_MODELS: AISearchModelOption[] = [
+  { id: "openai/gpt-5-mini", label: "OpenAI · GPT-5 mini" },
+  { id: "openai/gpt-4.1", label: "OpenAI · GPT-4.1" },
+  {
+    id: "groq/llama-3.3-70b-versatile",
+    label: "Groq · Llama 3.3 70B Versatile",
+  },
+  { id: "gemini/gemini-1.5-flash", label: "Gemini · 1.5 Flash" },
+  {
+    id: "huggingface/meta-llama/Meta-Llama-3-8B-Instruct",
+    label: "Hugging Face · Llama 3 8B Instruct",
+  },
+];
+const DEFAULT_AI_PLACEHOLDER_PROMPTS = [
+  "Explain this dataset in plain language",
+  "Group by country -> plan and show revenue metrics",
+  "Find churn risks and summarize why",
+  "Show top 5 accounts by MRR with insights",
+];
+
+const AI_TREE_ROW_ID_KEY = "__rgAiTreeRowId";
+const AI_TREE_PARENT_ID_KEY = "__rgAiTreeParentId";
+const AI_TREE_ROW_KIND_KEY = "__rgAiTreeRowKind";
+
+const isRecordValue = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+const toNumericValue = (value: unknown): number | null => {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const normalized = value.replace(/[,$%\s]/g, "");
+    const parsed = Number(normalized);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+const isLikelyIdentifierColumn = (
+  columnKey: string,
+  columnLabel?: string,
+): boolean => {
+  const normalizedKey = columnKey.trim().toLowerCase();
+  if (
+    normalizedKey === "id" ||
+    normalizedKey.endsWith(".id") ||
+    normalizedKey.endsWith("_id") ||
+    normalizedKey === "key" ||
+    normalizedKey.endsWith(".key") ||
+    normalizedKey.endsWith("_key")
+  ) {
+    return true;
+  }
+
+  const normalizedLabel = (columnLabel ?? "").trim().toLowerCase();
+  return (
+    normalizedLabel === "id" ||
+    normalizedLabel === "identifier" ||
+    normalizedLabel.endsWith(" id")
+  );
+};
+
+const parseGroupByCandidates = (query: string): string[] => {
+  const match = query.match(/group(?:ed)?\s+by\s+(.+)/i);
+  if (!match?.[1]) return [];
+
+  const raw = match[1]
+    .replace(/\bthen\b/gi, ",")
+    .replace(/->/g, ",")
+    .replace(/>/g, ",")
+    .replace(/\band\b/gi, ",");
+
+  return raw
+    .split(",")
+    .map((token) =>
+      token
+        .replace(/^group(?:ed)?\s+by\s+/i, "")
+        .trim()
+        .toLowerCase(),
+    )
+    .filter(
+      (token) =>
+        token.length > 0 &&
+        token !== "data" &&
+        token !== "dataset" &&
+        token !== "rows" &&
+        token !== "records",
+    );
+};
+
+const resolveAiGroupByColumns = <T,>(
+  query: string,
+  columns: Column<T>[],
+  explicitGroupByLevels?: string[],
+  explicitGroupBy?: string,
+): string[] => {
+  const orderedKeys = columns.map((column) => String(column.key));
+  const normalizedKeys = orderedKeys.map((key) => key.toLowerCase());
+
+  const tryResolve = (candidate: string | undefined): string | null => {
+    if (!candidate || candidate.trim().length === 0) return null;
+    const normalized = candidate.trim().toLowerCase();
+
+    const exactIndex = normalizedKeys.findIndex((key) => key === normalized);
+    if (exactIndex !== -1) return orderedKeys[exactIndex];
+
+    const fuzzyIndex = normalizedKeys.findIndex(
+      (key) => key.includes(normalized) || normalized.includes(key),
+    );
+    if (fuzzyIndex !== -1) return orderedKeys[fuzzyIndex];
+
+    if (normalized === "country") {
+      const regionIndex = normalizedKeys.findIndex((key) =>
+        key.includes("region"),
+      );
+      if (regionIndex !== -1) return orderedKeys[regionIndex];
+    }
+
+    return null;
+  };
+
+  const candidates = [
+    ...(Array.isArray(explicitGroupByLevels) ? explicitGroupByLevels : []),
+    ...(explicitGroupBy ? [explicitGroupBy] : []),
+    ...parseGroupByCandidates(query),
+  ];
+
+  const resolved: string[] = [];
+  const seen = new Set<string>();
+  candidates.forEach((candidate) => {
+    const columnKey = tryResolve(candidate);
+    if (!columnKey) return;
+    if (seen.has(columnKey)) return;
+    seen.add(columnKey);
+    resolved.push(columnKey);
+  });
+
+  return resolved;
+};
+
+const isAiGroupRow = (row: unknown): boolean => {
+  if (!isRecordValue(row)) return false;
+  return row[AI_TREE_ROW_KIND_KEY] === "group";
+};
+
+const formatAIMetricValue = (metric: AISearchGroupedMetric): string => {
+  if (metric.value === null || metric.value === undefined) return "-";
+  if (typeof metric.value !== "number") return String(metric.value);
+
+  if (metric.format === "currency") {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 2,
+    }).format(metric.value);
+  }
+
+  if (metric.format === "percent") {
+    return `${(metric.value * 100).toFixed(2)}%`;
+  }
+
+  return new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: 2,
+  }).format(metric.value);
+};
+
 function AdvancedTableInner<T extends Record<string, unknown>>(
   props: AdvancedTableProps<T>,
   ref: React.Ref<RGGridHandle>,
@@ -285,6 +462,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     getRowId,
     maxBodyHeight,
     pagination = true,
+    search,
     searchRightSideElement,
     loading = false,
     handleRowClicked,
@@ -344,6 +522,14 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     typeof maxBodyHeight === "number"
       ? `${maxBodyHeight}px`
       : maxBodyHeight || "min(720px, calc(100svh - 220px))";
+  const searchConfig = search ?? {};
+  const searchEnabled = searchConfig.enabled ?? true;
+  const showBuiltInSearchToolbar = searchEnabled && (searchConfig.showToolbar ?? true);
+  const aiConfig = searchConfig.ai;
+  const aiEnabled = searchEnabled && Boolean(aiConfig?.enabled);
+  const allowSearchModeToggle = aiEnabled && (searchConfig.allowModeToggle ?? true);
+  const defaultSearchMode: SearchMode =
+    aiEnabled && searchConfig.defaultMode === "ai" ? "ai" : "standard";
 
   const [sortConfig, setSortConfig] = useState<SortConfig>({
     key: "",
@@ -358,7 +544,49 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   const [rowsPerPage, setRowsPerPage] = useState<number | "all">(
     defaultPageSize,
   );
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchMode, setSearchMode] = useState<SearchMode>(defaultSearchMode);
+  const [standardSearchTerm, setStandardSearchTerm] = useState("");
+  const standardQueryFromProps = searchConfig.standard?.query;
+  const isStandardSearchControlled = typeof standardQueryFromProps === "string";
+  const effectiveStandardSearchTerm = isStandardSearchControlled
+    ? standardQueryFromProps
+    : standardSearchTerm;
+  const [aiQuery, setAiQuery] = useState("");
+  const aiModels = useMemo<AISearchModelOption[]>(() => {
+    const configuredModels = aiConfig?.models?.filter(
+      (model): model is AISearchModelOption =>
+        typeof model?.id === "string" &&
+        model.id.trim().length > 0 &&
+        typeof model?.label === "string" &&
+        model.label.trim().length > 0,
+    );
+
+    return configuredModels && configuredModels.length > 0
+      ? configuredModels
+      : DEFAULT_AI_MODELS;
+  }, [aiConfig?.models]);
+  const resolvedDefaultAiModel = useMemo(() => {
+    if (
+      aiConfig?.defaultModel &&
+      aiModels.some((model) => model.id === aiConfig.defaultModel)
+    ) {
+      return aiConfig.defaultModel;
+    }
+    return aiModels[0]?.id ?? "openai/gpt-5-mini";
+  }, [aiConfig?.defaultModel, aiModels]);
+  const [selectedAiModel, setSelectedAiModel] =
+    useState<string>(resolvedDefaultAiModel);
+  const aiPlaceholderPrompts = useMemo(() => {
+    const configuredPrompts = aiConfig?.placeholderPrompts?.filter(
+      (prompt): prompt is string =>
+        typeof prompt === "string" && prompt.trim().length > 0,
+    );
+    if (configuredPrompts && configuredPrompts.length > 0) {
+      return configuredPrompts;
+    }
+    return DEFAULT_AI_PLACEHOLDER_PROMPTS;
+  }, [aiConfig?.placeholderPrompts]);
+  const [aiPlaceholderPromptIndex, setAiPlaceholderPromptIndex] = useState(0);
   const isInitialMount = useRef(true);
   const isUserAction = useRef(false); // Track user-initiated changes
   const draggedColumn = useRef<string | null>(null);
@@ -409,6 +637,53 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   useEffect(() => {
     setScrollContainer(tableRef.current);
   }, []);
+
+  useEffect(() => {
+    if (!aiEnabled && searchMode !== "standard") {
+      setSearchMode("standard");
+    }
+  }, [aiEnabled, searchMode]);
+
+  useEffect(() => {
+    if (aiEnabled && !allowSearchModeToggle && searchMode !== defaultSearchMode) {
+      setSearchMode(defaultSearchMode);
+    }
+  }, [aiEnabled, allowSearchModeToggle, defaultSearchMode, searchMode]);
+
+  useEffect(() => {
+    if (aiModels.some((model) => model.id === selectedAiModel)) return;
+    setSelectedAiModel(resolvedDefaultAiModel);
+  }, [aiModels, resolvedDefaultAiModel, selectedAiModel]);
+  useEffect(() => {
+    setAiPlaceholderPromptIndex(0);
+  }, [aiPlaceholderPrompts]);
+  useEffect(() => {
+    if (!showBuiltInSearchToolbar) return;
+    if (!aiEnabled || searchMode !== "ai") return;
+    if (aiQuery.trim().length > 0) return;
+    if (aiPlaceholderPrompts.length <= 1) return;
+
+    const intervalMs =
+      typeof aiConfig?.placeholderIntervalMs === "number" &&
+      aiConfig.placeholderIntervalMs >= 1200
+        ? aiConfig.placeholderIntervalMs
+        : 2800;
+
+    const timer = window.setInterval(() => {
+      setAiPlaceholderPromptIndex((previous) =>
+        previous + 1 >= aiPlaceholderPrompts.length ? 0 : previous + 1,
+      );
+    }, intervalMs);
+
+    return () => window.clearInterval(timer);
+  }, [
+    aiConfig?.placeholderIntervalMs,
+    aiEnabled,
+    aiPlaceholderPrompts,
+    aiQuery,
+    searchMode,
+    showBuiltInSearchToolbar,
+  ]);
 
   const effectiveShowThemeSwitch = showThemeSwitch && !themeProp;
 
@@ -468,6 +743,13 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
   const resolveRowId = useCallback(
     (row: T, index: number) => {
+      if (row && typeof row === "object") {
+        const aiRowId = (row as Record<string, unknown>)[AI_TREE_ROW_ID_KEY];
+        if (typeof aiRowId === "string" || typeof aiRowId === "number") {
+          return String(aiRowId);
+        }
+      }
+
       const resolved = getRowId?.(row, index);
       if (resolved !== undefined && resolved !== null) {
         return String(resolved);
@@ -646,6 +928,312 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
           .map((key) => safeColumns.find((col) => String(col.key) === key))
           .filter(Boolean) as Column<T>[])
       : safeColumns;
+  const standardGlobalFilterMatcher = useMemo<
+    GlobalFilterMatcher<T> | undefined
+  >(() => {
+    const matcher = searchConfig.standard?.matcher;
+    if (!matcher) return undefined;
+    return (row, query) => matcher(row, query, { columns: orderedColumns, getValue });
+  }, [getValue, orderedColumns, searchConfig.standard?.matcher]);
+  const activeGlobalFilter =
+    searchEnabled && searchMode === "standard" ? effectiveStandardSearchTerm : "";
+  const aiSearchController = useAISearchController<T>({
+    enabled: aiEnabled,
+    query: aiQuery,
+    model: selectedAiModel,
+    rows: tableData,
+    columns: orderedColumns,
+    executor: aiConfig?.executor,
+    getRowId: resolveRowId,
+    getValue,
+    emptyQueryMessage: aiConfig?.emptyQueryMessage,
+    onResult: aiConfig?.onResult,
+    onError: aiConfig?.onError,
+  });
+  const aiSearchState = aiSearchController.state;
+  const aiApplyRowFilter = aiConfig?.applyRowFilter ?? true;
+  const availableRowIdMap = useMemo(() => {
+    const next = new Map<T, string>();
+    tableData.forEach((row, index) => {
+      next.set(row, String(resolveRowId(row, index)));
+    });
+    return next;
+  }, [resolveRowId, tableData]);
+  const availableRowIdSet = useMemo(() => {
+    return new Set(Array.from(availableRowIdMap.values()));
+  }, [availableRowIdMap]);
+  const aiResolvedMatchedRowIds = useMemo<string[] | undefined>(() => {
+    const matched = aiSearchState.result?.matchedRowIds;
+    if (!Array.isArray(matched) || matched.length === 0) return undefined;
+
+    const validIds = matched
+      .map((id) => String(id))
+      .filter((id) => availableRowIdSet.has(id));
+
+    return validIds.length > 0 ? validIds : undefined;
+  }, [aiSearchState.result?.matchedRowIds, availableRowIdSet]);
+  const aiResolvedResult = useMemo(() => {
+    const result = aiSearchState.result;
+    if (!result) return null;
+
+    if (!Array.isArray(result.matchedRowIds) || result.matchedRowIds.length === 0) {
+      return result;
+    }
+
+    if (!aiResolvedMatchedRowIds) {
+      return {
+        ...result,
+        matchedRowIds: undefined,
+      };
+    }
+
+    return {
+      ...result,
+      matchedRowIds: aiResolvedMatchedRowIds,
+    };
+  }, [aiResolvedMatchedRowIds, aiSearchState.result]);
+  const aiGroupingColumnKeys = useMemo(() => {
+    if (!aiEnabled || searchMode !== "ai") return null;
+    if (aiSearchState.status !== "success") return null;
+
+    const groupedSection = aiResolvedResult?.groupedMetrics?.[0];
+    const uiHints = aiResolvedResult?.ui;
+    const hasExplicitGroupIntent = /group(?:ed)?\s+by/i.test(aiSearchState.query);
+    const hasGroupingSignal =
+      uiHints?.presentation === "tree-group" || hasExplicitGroupIntent;
+    if (!hasGroupingSignal) return null;
+
+    const resolvedColumns = resolveAiGroupByColumns(
+      aiSearchState.query,
+      orderedColumns,
+      uiHints?.groupByLevels,
+      uiHints?.groupBy ?? groupedSection?.groupBy,
+    );
+    return resolvedColumns.length > 0 ? resolvedColumns : null;
+  }, [
+    aiEnabled,
+    aiSearchState.query,
+    aiSearchState.status,
+    aiResolvedResult,
+    orderedColumns,
+    searchMode,
+  ]);
+  const aiPrimaryGroupingColumnKey = aiGroupingColumnKeys?.[0] ?? null;
+  const aiGroupingColumnLabels = useMemo(() => {
+    if (!Array.isArray(aiGroupingColumnKeys) || aiGroupingColumnKeys.length === 0) {
+      return null;
+    }
+
+    const queryMentionsCountry = /\bcountry\b/i.test(aiSearchState.query);
+    return aiGroupingColumnKeys.map((columnKey) => {
+      const matchingColumn = orderedColumns.find(
+        (column) => String(column.key) === columnKey,
+      );
+      if (
+        queryMentionsCountry &&
+        columnKey.toLowerCase().includes("region")
+      ) {
+        return "Country";
+      }
+      return matchingColumn?.label ?? columnKey;
+    });
+  }, [aiGroupingColumnKeys, aiSearchState.query, orderedColumns]);
+  const aiPrimaryGroupingLabel = aiGroupingColumnLabels?.[0] ?? null;
+  const aiGroupedTreeData = useMemo<T[] | null>(() => {
+    if (!Array.isArray(aiGroupingColumnKeys) || aiGroupingColumnKeys.length === 0) {
+      return null;
+    }
+    if (orderedColumns.length === 0) return null;
+
+    const matchedIdSet =
+      aiApplyRowFilter &&
+      Array.isArray(aiResolvedResult?.matchedRowIds) &&
+      aiResolvedResult.matchedRowIds.length > 0
+        ? new Set(aiResolvedResult.matchedRowIds.map((id) => String(id)))
+        : null;
+
+    const sourceRows =
+      matchedIdSet === null
+        ? tableData
+        : tableData.filter((row, index) =>
+            matchedIdSet.has(String(resolveRowId(row, index))),
+          );
+
+    if (sourceRows.length === 0) return [];
+
+    const numericColumnKeys = orderedColumns
+      .filter((column) => {
+        const columnKey = String(column.key);
+        if (aiGroupingColumnKeys.includes(columnKey)) return false;
+        if (isLikelyIdentifierColumn(columnKey, column.label)) return false;
+        return sourceRows.some(
+          (row) => toNumericValue(getValue(row, columnKey)) !== null,
+        );
+      })
+      .map((column) => String(column.key));
+
+    const groupedRows: T[] = [];
+    const firstColumnKey =
+      aiPrimaryGroupingColumnKey ?? String(orderedColumns[0].key);
+
+    const appendGroups = (
+      rows: T[],
+      level: number,
+      parentGroupId: string | undefined,
+      pathPrefix: string,
+    ) => {
+      const groupKey = aiGroupingColumnKeys[level];
+      if (!groupKey) {
+        rows.forEach((childRow) => {
+          const childRecord = { ...(childRow as Record<string, unknown>) };
+          const resolvedChildId =
+            availableRowIdMap.get(childRow) ?? String(resolveRowId(childRow, 0));
+          childRecord[AI_TREE_ROW_ID_KEY] = resolvedChildId;
+          if (parentGroupId) {
+            childRecord[AI_TREE_PARENT_ID_KEY] = parentGroupId;
+          }
+          childRecord[AI_TREE_ROW_KIND_KEY] = "data";
+          groupedRows.push(childRecord as T);
+        });
+        return;
+      }
+
+      const buckets = new Map<string, T[]>();
+      rows.forEach((row) => {
+        const groupValueRaw = getValue(row, groupKey);
+        const groupValue =
+          groupValueRaw === undefined ||
+          groupValueRaw === null ||
+          String(groupValueRaw).trim().length === 0
+            ? "(empty)"
+            : String(groupValueRaw);
+        const bucket = buckets.get(groupValue) ?? [];
+        bucket.push(row);
+        buckets.set(groupValue, bucket);
+      });
+
+      let groupIndex = 0;
+      buckets.forEach((bucketRows, groupLabel) => {
+        const groupId = `${pathPrefix}${groupKey}::${groupLabel}::${groupIndex}`;
+        groupIndex += 1;
+
+        const groupRow: Record<string, unknown> = {};
+        orderedColumns.forEach((column) => {
+          groupRow[String(column.key)] = undefined;
+        });
+        groupRow[groupKey] = groupLabel;
+        if (groupRow[firstColumnKey] === undefined) {
+          groupRow[firstColumnKey] = groupLabel;
+        }
+        groupRow[AI_TREE_ROW_ID_KEY] = groupId;
+        groupRow[AI_TREE_ROW_KIND_KEY] = "group";
+        if (parentGroupId) {
+          groupRow[AI_TREE_PARENT_ID_KEY] = parentGroupId;
+        }
+
+        numericColumnKeys.forEach((columnKey) => {
+          if (aiGroupingColumnKeys.includes(columnKey)) return;
+          const sum = bucketRows.reduce((total, bucketRow) => {
+            const numeric = toNumericValue(getValue(bucketRow, columnKey));
+            return total + (numeric ?? 0);
+          }, 0);
+          groupRow[columnKey] = sum;
+        });
+
+        groupedRows.push(groupRow as T);
+
+        appendGroups(bucketRows, level + 1, groupId, `${groupId}::`);
+      });
+    };
+
+    appendGroups(sourceRows, 0, undefined, "__rg-ai-group__::");
+
+    return groupedRows;
+  }, [
+    aiApplyRowFilter,
+    aiGroupingColumnKeys,
+    aiPrimaryGroupingColumnKey,
+    availableRowIdMap,
+    aiResolvedResult?.matchedRowIds,
+    orderedColumns,
+    resolveRowId,
+    tableData,
+  ]);
+  const aiGroupingActive = Boolean(
+    aiPrimaryGroupingColumnKey &&
+      aiGroupedTreeData &&
+      Array.isArray(aiGroupedTreeData) &&
+      aiGroupedTreeData.length > 0,
+  );
+  const renderColumns = useMemo(() => {
+    if (!aiGroupingActive || !aiPrimaryGroupingColumnKey) return orderedColumns;
+
+    const groupColumnIndex = orderedColumns.findIndex(
+      (column) => String(column.key) === aiPrimaryGroupingColumnKey,
+    );
+    if (groupColumnIndex < 0) return orderedColumns;
+
+    const groupColumn = orderedColumns[groupColumnIndex];
+    const normalizedGroupColumn =
+      aiPrimaryGroupingLabel &&
+      groupColumn.label !== aiPrimaryGroupingLabel
+        ? {
+            ...groupColumn,
+            label: aiPrimaryGroupingLabel,
+          }
+        : groupColumn;
+    if (groupColumnIndex === 0) {
+      if (normalizedGroupColumn === groupColumn) {
+        return orderedColumns;
+      }
+      return [normalizedGroupColumn, ...orderedColumns.slice(1)];
+    }
+    const remainingColumns = orderedColumns.filter(
+      (_, index) => index !== groupColumnIndex,
+    );
+    return [normalizedGroupColumn, ...remainingColumns];
+  }, [
+    aiGroupingActive,
+    aiPrimaryGroupingColumnKey,
+    aiPrimaryGroupingLabel,
+    orderedColumns,
+  ]);
+  const aiExpandGroups = aiResolvedResult?.ui?.expandGroups ?? true;
+  const shouldApplyAiPluginRowFilter =
+    aiApplyRowFilter &&
+    !aiGroupingActive &&
+    Array.isArray(aiResolvedResult?.matchedRowIds) &&
+    aiResolvedResult.matchedRowIds.length > 0;
+  const effectiveTreeConfig = useMemo<TreeConfig<T> | undefined>(() => {
+    if (!aiGroupingActive) return tree;
+
+    return {
+      getId: (row: T) => {
+        const record = row as Record<string, unknown>;
+        const aiId = record[AI_TREE_ROW_ID_KEY];
+        if (typeof aiId === "string" || typeof aiId === "number") {
+          return aiId;
+        }
+
+        const candidate = record.id ?? record.key;
+        if (typeof candidate === "string" || typeof candidate === "number") {
+          return candidate;
+        }
+
+        return String(candidate ?? "");
+      },
+      getParentId: (row: T) => {
+        const parentId = (row as Record<string, unknown>)[AI_TREE_PARENT_ID_KEY];
+        return typeof parentId === "string" || typeof parentId === "number"
+          ? parentId
+          : undefined;
+      },
+      defaultExpanded: aiExpandGroups,
+      expansionMode: "multiple",
+      indentSize: tree?.indentSize ?? 16,
+    };
+  }, [aiExpandGroups, aiGroupingActive, tree]);
+  const effectiveData = aiGroupingActive && aiGroupedTreeData ? aiGroupedTreeData : tableData;
 
   // Sorting
   const handleSort = (colKey: string) => {
@@ -661,18 +1249,28 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     setSortConfig({ key: colKey, direction: "asc" });
   };
   const treeEnabled = Boolean(
-    tree &&
-      ((typeof tree.childrenKey === "string" && tree.childrenKey.trim().length > 0) ||
-        typeof tree.getParentId === "function"),
+    effectiveTreeConfig &&
+      ((typeof effectiveTreeConfig.childrenKey === "string" &&
+        effectiveTreeConfig.childrenKey.trim().length > 0) ||
+        typeof effectiveTreeConfig.getParentId === "function"),
   );
-  const treeIndentSize = tree?.indentSize ?? 16;
+  const treeIndentSize = effectiveTreeConfig?.indentSize ?? 16;
   const treePlugin = useTreeFeaturePlugin<T>({
-    tree,
+    tree: effectiveTreeConfig,
   });
   const filteringPlugin = useFilteringFeaturePlugin<T>({
     columnFilters: activeFilters as ColumnFilters,
-    globalFilter: searchTerm,
+    globalFilter: activeGlobalFilter,
     getValue,
+    globalFilterMatcher: standardGlobalFilterMatcher,
+  });
+  const aiSearchPlugin = useAISearchFeaturePlugin<T>({
+    mode: searchMode,
+    enabled: aiEnabled,
+    status: aiSearchState.status,
+    result: aiResolvedResult,
+    error: aiSearchState.error,
+    applyRowFilter: shouldApplyAiPluginRowFilter,
   });
   const sortingPlugin = useSortingFeaturePlugin<T>({
     sortConfig,
@@ -708,6 +1306,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     () => [
       treePlugin,
       filteringPlugin,
+      aiSearchPlugin,
       sortingPlugin,
       rowReorderPlugin,
       paginationPlugin,
@@ -718,6 +1317,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     [
       treePlugin,
       filteringPlugin,
+      aiSearchPlugin,
       sortingPlugin,
       rowReorderPlugin,
       paginationPlugin,
@@ -811,8 +1411,8 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   );
 
   const { rows: viewRows, pluginApis: pluginApiMap } = useFeaturePipeline<T>({
-    data: tableData,
-    columns: orderedColumns,
+    data: effectiveData,
+    columns: renderColumns,
     plugins: orderedPlugins,
     options: props,
     api: gridApi,
@@ -844,9 +1444,13 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
   const totalRowCount =
     paginationSnapshot?.totalRows ??
+    (pluginApiMap.aiSearch as
+      | { getFilteredCount?: () => number }
+      | undefined
+    )?.getFilteredCount?.() ??
     (pluginApiMap.filtering as { getFilteredCount?: () => number } | undefined)
       ?.getFilteredCount?.() ??
-    tableData.length;
+    effectiveData.length;
   const startIndex = paginationSnapshot?.startIndex ?? (totalRowCount > 0 ? 0 : -1);
   const endIndex =
     paginationSnapshot?.endIndex ??
@@ -1461,6 +2065,68 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     };
   }, []);
 
+  const aiSearchPluginApi = pluginApiMap.aiSearch as
+    | AISearchFeaturePluginApi
+    | undefined;
+  const searchInputValue =
+    searchMode === "ai" ? aiQuery : effectiveStandardSearchTerm;
+  const standardSearchPlaceholder = searchConfig.standardPlaceholder ?? "Search…";
+  const aiSearchPlaceholderBase =
+    aiConfig?.placeholder ??
+    searchConfig.aiPlaceholder ??
+    "Ask AI to explain or analyze this dataset…";
+  const activeAiPlaceholderPrompt =
+    aiPlaceholderPrompts[aiPlaceholderPromptIndex] ?? aiSearchPlaceholderBase;
+  const showAnimatedAiPlaceholder =
+    showBuiltInSearchToolbar &&
+    aiEnabled &&
+    searchMode === "ai" &&
+    aiQuery.trim().length === 0 &&
+    activeAiPlaceholderPrompt.trim().length > 0;
+  const aiRunButtonLabel = aiConfig?.runButtonLabel ?? "Run AI";
+  const showAiResultPanel =
+    aiEnabled &&
+    searchMode === "ai" &&
+    (aiSearchState.status !== "idle" ||
+      Boolean(aiResolvedResult) ||
+      Boolean(aiSearchState.error));
+  const showGroupedMetricsPanel =
+    aiResolvedResult?.ui?.showGroupedMetricsPanel ?? true;
+  const aiMatchedCount = aiResolvedResult?.matchedRowIds?.length;
+  const aiFilteredCount = aiSearchPluginApi?.getFilteredCount?.();
+
+  const handleSearchInputChange = (value: string) => {
+    if (searchMode === "ai") {
+      setAiQuery(value);
+      return;
+    }
+    searchConfig.standard?.onQueryChange?.(value);
+    if (!isStandardSearchControlled) {
+      setStandardSearchTerm(value);
+    }
+    isUserAction.current = true;
+    setCurrentPage(1);
+  };
+
+  const runAISearch = useCallback(() => {
+    isUserAction.current = true;
+    setCurrentPage(1);
+    void aiSearchController.runSearch();
+  }, [aiSearchController]);
+
+  const handleSearchModeChange = (mode: SearchMode) => {
+    if (mode === searchMode) return;
+    isUserAction.current = true;
+    setCurrentPage(1);
+    setSearchMode(mode);
+  };
+  const clearAiSearchResult = useCallback(() => {
+    aiSearchController.reset();
+    setAiQuery("");
+    isUserAction.current = true;
+    setCurrentPage(1);
+  }, [aiSearchController]);
+
   return (
     <div
       className={`rg-grid overflow-x-hidden${
@@ -1475,17 +2141,90 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
         {/* Search */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-2 sm:gap-3 mt-4">
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full">
-            <div className="relative flex-1 min-w-[200px] w-full sm:max-w-sm">
-              <Input
-                placeholder="Search…"
-                className="rg-search-input bg-white rounded-lg border border-grey-100 py-2 text-xs sm:text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400 dark:bg-slate-950 dark:border-slate-800 relative z-0"
-                onChange={(e) => {
-                  setSearchTerm(e.target.value);
-                  isUserAction.current = true;
-                  setCurrentPage(1);
-                }}
-              />
-            </div>
+            {showBuiltInSearchToolbar && (
+              <>
+                {allowSearchModeToggle && (
+                  <div className="rg-ai-mode-toggle inline-flex rounded-lg border border-grey-100 overflow-hidden bg-white">
+                    <button
+                      type="button"
+                      className={`px-3 py-2 text-xs font-medium transition-colors ${
+                        searchMode === "standard"
+                          ? "bg-primary-100 text-primary-600"
+                          : "text-grey-300 hover:text-dark-200 hover:bg-white-200"
+                      }`}
+                      onClick={() => handleSearchModeChange("standard")}
+                    >
+                      Standard
+                    </button>
+                    <button
+                      type="button"
+                      className={`px-3 py-2 text-xs font-medium transition-colors ${
+                        searchMode === "ai"
+                          ? "bg-primary-100 text-primary-600"
+                          : "text-grey-300 hover:text-dark-200 hover:bg-white-200"
+                      }`}
+                      onClick={() => handleSearchModeChange("ai")}
+                    >
+                      AI
+                    </button>
+                  </div>
+                )}
+                <div className="relative flex-1 min-w-[220px] w-full sm:max-w-xl">
+                  <Input
+                    value={searchInputValue}
+                    placeholder={
+                      searchMode === "ai"
+                        ? showAnimatedAiPlaceholder
+                          ? ""
+                          : aiSearchPlaceholderBase
+                        : standardSearchPlaceholder
+                    }
+                    className="rg-search-input bg-white rounded-lg border border-grey-100 py-2 text-xs sm:text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400 dark:bg-slate-950 dark:border-slate-800 relative z-0"
+                    onChange={(e) => handleSearchInputChange(e.target.value)}
+                    onKeyDown={(event) => {
+                      if (searchMode !== "ai") return;
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      runAISearch();
+                    }}
+                  />
+                  {showAnimatedAiPlaceholder && (
+                    <span className="rg-ai-animated-placeholder pointer-events-none absolute left-3 right-3 top-1/2 -translate-y-1/2 overflow-hidden whitespace-nowrap text-ellipsis">
+                      {activeAiPlaceholderPrompt}
+                    </span>
+                  )}
+                </div>
+                {searchMode === "ai" && aiEnabled && (
+                  <>
+                    <label className="flex items-center gap-2">
+                      <span className="text-xs text-grey-300 font-medium">Model</span>
+                      <select
+                        value={selectedAiModel}
+                        onChange={(event) => setSelectedAiModel(event.target.value)}
+                        className="rg-ai-model-select h-9 rounded-lg border border-grey-100 bg-white px-2.5 text-xs text-dark-200 outline-none transition-colors hover:border-grey-200 focus:border-primary-400"
+                      >
+                        {aiModels.map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={runAISearch}
+                      disabled={aiSearchState.status === "running"}
+                      className="rg-ai-run-button inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-primary-300 bg-primary-100 text-primary-600 text-xs font-medium transition-colors hover:bg-primary-200 disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                      <Sparkles size={14} />
+                      {aiSearchState.status === "running"
+                        ? "Running…"
+                        : aiRunButtonLabel}
+                    </button>
+                  </>
+                )}
+              </>
+            )}
             {searchRightSideElement}
             {/* Theme switch — hidden when external theme wrapper is detected */}
             {effectiveShowThemeSwitch && (
@@ -1498,6 +2237,137 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
             )}
           </div>
         </div>
+
+        {showAiResultPanel && (
+          <div className="rg-ai-result-panel mb-4 rounded-xl border border-grey-100 bg-white p-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles size={14} className="text-primary-500" />
+                <div>
+                  <p className="text-xs font-semibold text-dark-200">AI Search</p>
+                  <p className="text-[11px] text-grey-300">
+                    {selectedAiModel}
+                    {aiSearchState.query ? ` · ${aiSearchState.query}` : ""}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="text-[11px] text-grey-300 hover:text-dark-200 underline underline-offset-2"
+                onClick={clearAiSearchResult}
+              >
+                Clear AI result
+              </button>
+            </div>
+
+            {aiSearchState.status === "running" && (
+              <p className="mt-3 text-xs text-grey-300">
+                Analyzing dataset and generating insights…
+              </p>
+            )}
+
+            {aiSearchState.error && (
+              <p className="mt-3 text-xs text-red-600">{aiSearchState.error}</p>
+            )}
+
+            {aiResolvedResult?.summary && (
+              <p className="mt-3 text-sm text-dark-200 leading-relaxed">
+                {aiResolvedResult.summary}
+              </p>
+            )}
+
+            {aiResolvedResult?.explanation && (
+              <p className="mt-2 text-xs text-grey-300 leading-relaxed">
+                {aiResolvedResult.explanation}
+              </p>
+            )}
+
+            {typeof aiMatchedCount === "number" && (
+              <p className="mt-2 text-[11px] text-grey-300">
+                Matched rows: {aiMatchedCount}
+                {typeof aiFilteredCount === "number"
+                  ? ` · Visible rows after hierarchy merge: ${aiFilteredCount}`
+                  : ""}
+              </p>
+            )}
+
+            {aiGroupingActive && aiPrimaryGroupingColumnKey && (
+              <p className="mt-1 text-[11px] text-grey-300">
+                Tree accordion grouping is active by{" "}
+                <strong>
+                  {Array.isArray(aiGroupingColumnLabels) &&
+                  aiGroupingColumnLabels.length > 1
+                    ? aiGroupingColumnLabels.join(" -> ")
+                    : aiPrimaryGroupingLabel ?? aiPrimaryGroupingColumnKey}
+                </strong>
+                .
+              </p>
+            )}
+
+            {Array.isArray(aiResolvedResult?.insights) &&
+              aiResolvedResult.insights.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-dark-200 mb-1">Insights</p>
+                  <ul className="list-disc pl-5 space-y-1">
+                    {aiResolvedResult.insights.map((insight, index) => (
+                      <li key={`${insight}-${index}`} className="text-xs text-grey-300">
+                        {insight}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+            {showGroupedMetricsPanel &&
+              Array.isArray(aiResolvedResult?.groupedMetrics) &&
+              aiResolvedResult.groupedMetrics.length > 0 && (
+                <div className="mt-3 space-y-3">
+                  {aiResolvedResult.groupedMetrics.map((section, sectionIndex) => (
+                    <div
+                      key={`${section.groupBy}-${sectionIndex}`}
+                      className="rounded-lg border border-grey-100 bg-white-200 p-3"
+                    >
+                      <p className="text-xs font-semibold text-dark-200">
+                        {section.title || `Group by ${section.groupBy}`}
+                      </p>
+                      <div className="mt-2 space-y-2">
+                        {section.rows.map((groupRow, rowIndex) => (
+                          <div
+                            key={`${groupRow.key}-${rowIndex}`}
+                            className="rounded-md border border-grey-100 bg-white px-3 py-2"
+                          >
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 items-center">
+                              <span className="text-xs font-medium text-dark-200">
+                                {groupRow.label || groupRow.key}
+                              </span>
+                              {typeof groupRow.count === "number" && (
+                                <span className="text-[11px] text-grey-300">
+                                  Rows: {groupRow.count}
+                                </span>
+                              )}
+                            </div>
+                            {Array.isArray(groupRow.metrics) &&
+                              groupRow.metrics.length > 0 && (
+                                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                                  {groupRow.metrics.map((metric, metricIndex) => (
+                                    <span
+                                      key={`${metric.key}-${metricIndex}`}
+                                      className="text-[11px] text-grey-300"
+                                    >
+                                      {metric.label}: {formatAIMetricValue(metric)}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+          </div>
+        )}
 
         {/* Active Filter Chips */}
         {Object.entries(activeFilters).some(
@@ -1559,9 +2429,9 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                       }}
                     />
                   )}
-                  {orderedColumns.map((col, idx) => {
+                  {renderColumns.map((col, idx) => {
                     const baseWidth = columnWidths[col.key as string];
-                    if (idx === orderedColumns.length - 1) {
+                    if (idx === renderColumns.length - 1) {
                       return (
                         <col
                           key={String(col.key)}
@@ -1597,7 +2467,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                         <span className="sr-only">Reorder</span>
                       </th>
                     )}
-                    {orderedColumns.map((col) => (
+                    {renderColumns.map((col) => (
                       <th
                         key={String(col.key)}
                         className={`relative whitespace-nowrap overflow-hidden ${
@@ -1732,7 +2602,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                             <div className="h-3 w-3 rounded-full bg-grey-100" />
                           </td>
                         )}
-                        {orderedColumns.map((_, idx) => (
+                        {renderColumns.map((_, idx) => (
                           <td
                             key={idx}
                             className="px-3 sm:px-4 py-2.5 sm:py-3.5"
@@ -1756,6 +2626,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                     viewRows.map((viewRow, rowIndex) => {
                       const row = viewRow.original;
                       const rowId = String(viewRow.id);
+                      const rowIsAiGroup = isAiGroupRow(row);
                       const rowDepth =
                         typeof viewRow.meta.depth === "number"
                           ? viewRow.meta.depth
@@ -1803,8 +2674,13 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                               : ""
                           } ${
                             isRowDragOver ? "bg-primary-100" : ""
-                          } ${isRowDraggingActive ? "opacity-60" : ""}`}
-                          onClick={() => handleRowClick(row, rowIndex)}
+                          } ${isRowDraggingActive ? "opacity-60" : ""} ${
+                            rowIsAiGroup ? "rg-ai-group-row" : ""
+                          }`}
+                          onClick={() => {
+                            if (rowIsAiGroup) return;
+                            handleRowClick(row, rowIndex);
+                          }}
                         >
                           {showRowHandle && (
                             <td className="px-2 sm:px-3 py-2.5 sm:py-3 text-center">
@@ -1838,7 +2714,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                               </button>
                             </td>
                           )}
-                          {orderedColumns.map((col, columnIndex) => {
+                          {renderColumns.map((col, columnIndex) => {
                             const columnKey = String(col.key);
                             const rawValue = getValue(row, columnKey);
                             let value = rawValue;
@@ -1857,7 +2733,8 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                             }
 
                             const baseIsEditable =
-                              (col.editable ?? editable) === true;
+                              (col.editable ?? editable) === true &&
+                              !rowIsAiGroup;
                             const isEditing =
                               editingCell?.rowId === rowId &&
                               editingCell?.column === columnKey;
@@ -2112,7 +2989,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                     <tr>
                       <td
                         colSpan={
-                          orderedColumns.length + (showRowHandle ? 1 : 0)
+                          renderColumns.length + (showRowHandle ? 1 : 0)
                         }
                         className="py-16 text-center"
                       >
@@ -2127,7 +3004,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                               No results found
                             </p>
                             <p className="text-xs text-grey-200 mt-1">
-                              Try adjusting your search or filters
+                              Try adjusting your search, filters, or AI query
                             </p>
                           </div>
                         </div>

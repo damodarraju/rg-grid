@@ -195,6 +195,116 @@ type UseWorkflowOptions<T> = {
 };
 declare const useWorkflow: <T>(workflow?: WorkflowConfig<T>, options?: UseWorkflowOptions<T>) => WorkflowApi<T> | null;
 
+type SearchMode = "standard" | "ai";
+type AISearchStatus = "idle" | "running" | "success" | "error";
+type AISearchModelOption = {
+    id: string;
+    label: string;
+    description?: string;
+};
+type AISearchGroupedMetricValue = number | string | null;
+type AISearchGroupedMetric = {
+    key: string;
+    label: string;
+    value: AISearchGroupedMetricValue;
+    format?: "number" | "currency" | "percent" | "string";
+};
+type AISearchGroupedRow = {
+    key: string;
+    label?: string;
+    count?: number;
+    metrics?: AISearchGroupedMetric[];
+};
+type AISearchGroupedSection = {
+    groupBy: string;
+    title?: string;
+    rows: AISearchGroupedRow[];
+};
+type AISearchUiHints = {
+    presentation?: "table" | "tree-group";
+    groupBy?: string;
+    groupByLevels?: string[];
+    sortBy?: string;
+    sortDirection?: "asc" | "desc";
+    limit?: number;
+    expandGroups?: boolean;
+    showGroupedMetricsPanel?: boolean;
+};
+type AISearchResult = {
+    summary?: string;
+    explanation?: string;
+    insights?: string[];
+    groupedMetrics?: AISearchGroupedSection[];
+    matchedRowIds?: Array<string | number>;
+    ui?: AISearchUiHints;
+    metadata?: Record<string, unknown>;
+};
+type AISearchRequest<T> = {
+    query: string;
+    model: string;
+    rows: T[];
+    columns: Column<T>[];
+    getRowId: (row: T, index: number) => string | number;
+    getValue: (row: T, columnKey: string) => unknown;
+};
+type AISearchExecutor<T> = (request: AISearchRequest<T>) => Promise<AISearchResult> | AISearchResult;
+type StandardSearchMatcherContext<T> = {
+    columns: Column<T>[];
+    getValue: (row: T, columnKey: string) => unknown;
+};
+type StandardSearchMatcher<T> = (row: T, query: string, context: StandardSearchMatcherContext<T>) => boolean;
+type AISearchState = {
+    status: AISearchStatus;
+    query: string;
+    model: string;
+    result: AISearchResult | null;
+    error: string | null;
+    lastCompletedAt?: number;
+};
+type AISearchConfig<T> = {
+    enabled?: boolean;
+    models?: AISearchModelOption[];
+    defaultModel?: string;
+    executor?: AISearchExecutor<T>;
+    placeholder?: string;
+    placeholderPrompts?: string[];
+    placeholderIntervalMs?: number;
+    runButtonLabel?: string;
+    emptyQueryMessage?: string;
+    applyRowFilter?: boolean;
+    onResult?: (result: AISearchResult, request: AISearchRequest<T>) => void;
+    onError?: (error: string, request: AISearchRequest<T>) => void;
+};
+type SearchConfig<T> = {
+    enabled?: boolean;
+    showToolbar?: boolean;
+    defaultMode?: SearchMode;
+    allowModeToggle?: boolean;
+    standardPlaceholder?: string;
+    aiPlaceholder?: string;
+    standard?: {
+        matcher?: StandardSearchMatcher<T>;
+        query?: string;
+        onQueryChange?: (query: string) => void;
+    };
+    ai?: AISearchConfig<T>;
+};
+type AISearchFeaturePluginApi = {
+    getStatus: () => AISearchStatus;
+    getResult: () => AISearchResult | null;
+    getError: () => string | null;
+    getFilteredCount: () => number;
+    getTotalCount: () => number;
+};
+type AISearchFeaturePluginOptions = {
+    mode: SearchMode;
+    enabled: boolean;
+    status: AISearchStatus;
+    result: AISearchResult | null;
+    error: string | null;
+    applyRowFilter: boolean;
+};
+
 type Column<T> = {
     key: keyof T | string;
     label: string;
@@ -235,6 +345,7 @@ type AdvancedTableProps<T> = {
     getRowId?: (row: T, index: number) => string | number;
     maxBodyHeight?: number | string;
     pagination?: boolean;
+    search?: SearchConfig<T>;
     searchRightSideElement?: ReactElement;
     loading?: boolean;
     handleRowClicked?: (row: T, index: number, router: unknown) => void;
@@ -292,6 +403,7 @@ declare const useFeaturePipeline: <T>({ data, columns, plugins, options, api, }:
 declare const FEATURE_PLUGIN_PRIORITY: {
     readonly tree: 1;
     readonly filtering: 2;
+    readonly aiSearch: 2.5;
     readonly sorting: 3;
     readonly rowReorder: 4;
     readonly pagination: 5;
@@ -316,12 +428,14 @@ type TreeFeaturePluginOptions<T> = {
 declare const useTreeFeaturePlugin: <T>({ tree, }: TreeFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
 type ColumnFilters = Record<string, string[]>;
+type GlobalFilterMatcher<T> = (row: T, query: string) => boolean;
 type FilteringPluginOptions<T> = {
     columnFilters: ColumnFilters;
     globalFilter?: string;
     getValue?: (row: T, columnKey: string) => unknown;
+    globalFilterMatcher?: GlobalFilterMatcher<T>;
 };
-declare const useFilteringFeaturePlugin: <T>({ columnFilters, globalFilter, getValue, }: FilteringPluginOptions<T>) => FeaturePlugin<T>;
+declare const useFilteringFeaturePlugin: <T>({ columnFilters, globalFilter, getValue, globalFilterMatcher, }: FilteringPluginOptions<T>) => FeaturePlugin<T>;
 
 type SortDirection = "asc" | "desc";
 type SortConfig = {
@@ -348,6 +462,33 @@ type PaginationPluginOptions = {
 };
 declare const usePaginationFeaturePlugin: <T>({ enabled, currentPage, pageSize, }: PaginationPluginOptions) => FeaturePlugin<T>;
 
+declare const useAISearchFeaturePlugin: <T>(options: AISearchFeaturePluginOptions) => FeaturePlugin<T>;
+
+type UseAISearchControllerOptions<T> = {
+    enabled: boolean;
+    query: string;
+    model: string;
+    rows: T[];
+    columns: Column<T>[];
+    executor?: AISearchExecutor<T>;
+    getRowId: (row: T, index: number) => string | number;
+    getValue: (row: T, columnKey: string) => unknown;
+    emptyQueryMessage?: string;
+    onResult?: (result: AISearchResult, request: AISearchRequest<T>) => void;
+    onError?: (error: string, request: AISearchRequest<T>) => void;
+};
+type RunAISearchParams = {
+    query?: string;
+    model?: string;
+};
+type AISearchController<T> = {
+    state: AISearchState;
+    runSearch: (params?: RunAISearchParams) => Promise<AISearchResult | null>;
+    reset: () => void;
+    setResult: (result: AISearchResult | null) => void;
+};
+declare const useAISearchController: <T>({ enabled, query, model, rows, columns, executor, getRowId, getValue, emptyQueryMessage, onResult, onError, }: UseAISearchControllerOptions<T>) => AISearchController<T>;
+
 type RulesFeaturePluginOptions<T> = {
     data: T[];
     rules?: Rule<T>[];
@@ -370,4 +511,4 @@ type WorkflowFeaturePluginOptions<T> = {
 };
 declare const useWorkflowFeaturePlugin: <T>({ workflow, onStateChange, getValue, }: WorkflowFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
-export { AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GridApi, type GridContext, type GridPlugin, type GridPluginHooks, type GridRulesState, type LegacyGridPlugin, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, sortFeaturePlugins, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin };
+export { type AISearchConfig, type AISearchExecutor, type AISearchFeaturePluginApi, type AISearchGroupedMetric, type AISearchGroupedMetricValue, type AISearchGroupedRow, type AISearchGroupedSection, type AISearchModelOption, type AISearchRequest, type AISearchResult, type AISearchState, type AISearchStatus, type AISearchUiHints, AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GridApi, type GridContext, type GridPlugin, type GridPluginHooks, type GridRulesState, type LegacyGridPlugin, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type SearchConfig, type SearchMode, type StandardSearchMatcher, type StandardSearchMatcherContext, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, sortFeaturePlugins, useAISearchController, useAISearchFeaturePlugin, useAISearchFeaturePlugin as useAISearchPlugin, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin };

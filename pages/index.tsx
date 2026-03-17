@@ -5,6 +5,7 @@ import AdvancedTable, {
 } from "@/components/advancedTable";
 import type { Rule } from "@/hooks/useGridRules";
 import type { AuditLog } from "@/hooks/useAuditTrail";
+import type { AISearchExecutor, AISearchResult } from "@/features/ai/types";
 
 type Account = {
   id: number;
@@ -58,6 +59,39 @@ type MediaNode = {
   duration: string;
   streams: number;
   tracks?: MediaNode[];
+};
+
+const accountAiSearchExecutor: AISearchExecutor<Account> = async ({
+  query,
+  model,
+  rows,
+  columns,
+}) => {
+  const response = await fetch("/api/ai/search", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      query,
+      model,
+      rows,
+      columns: columns.map((column) => ({
+        key: String(column.key),
+        label: column.label,
+      })),
+    }),
+  });
+
+  const payload = (await response.json()) as AISearchResult & {
+    error?: string;
+  };
+
+  if (!response.ok) {
+    throw new Error(payload.error || "AI search request failed");
+  }
+
+  return payload;
 };
 
 const SAMPLE_DATA: Account[] = [
@@ -1514,10 +1548,26 @@ const RULES: Rule<Account>[] = [
   },
 ];
 
+const accountStandardSearchMatcher = (row: Account, query: string) => {
+  const searchable = [
+    row.company,
+    row.domain,
+    row.owner,
+    row.plan,
+    row.region,
+    row.status,
+  ]
+    .join(" ")
+    .toLowerCase();
+  return searchable.includes(query);
+};
+
 export default function Home() {
   const [accordionMode, setAccordionMode] = useState<"single" | "multiple">(
     "multiple",
   );
+  const [customSearchEnabled, setCustomSearchEnabled] = useState(true);
+  const [customSearchQuery, setCustomSearchQuery] = useState("");
 
   return (
     <main className="p-8 min-h-screen bg-white-150 dark:bg-slate-950 transition-colors duration-200">
@@ -1538,7 +1588,8 @@ export default function Home() {
               Basic Table
             </h2>
             <p className="text-xs text-grey-300 dark:text-slate-400">
-              Core grid features only.
+              Core grid features plus toggleable AI search (model picker, insights,
+              grouped metrics).
             </p>
           </div>
           <AdvancedTable<Account>
@@ -1549,6 +1600,98 @@ export default function Home() {
             sortable
             resizable
             rowReorderable={false}
+            search={{
+              defaultMode: "standard",
+              standardPlaceholder: "Search accounts…",
+              standard: {
+                matcher: accountStandardSearchMatcher,
+              },
+              ai: {
+                enabled: true,
+                defaultModel: "openai/gpt-5-mini",
+                models: [
+                  { id: "openai/gpt-5-mini", label: "OpenAI · GPT-5 mini" },
+                  { id: "openai/gpt-4.1", label: "OpenAI · GPT-4.1" },
+                  {
+                    id: "groq/llama-3.3-70b-versatile",
+                    label: "Groq · Llama 3.3 70B Versatile",
+                  },
+                  {
+                    id: "gemini/gemini-1.5-flash",
+                    label: "Gemini · 1.5 Flash",
+                  },
+                  {
+                    id: "huggingface/meta-llama/Meta-Llama-3-8B-Instruct",
+                    label: "Hugging Face · Llama 3 8B Instruct",
+                  },
+                ],
+                executor: accountAiSearchExecutor,
+                placeholder:
+                  "Explain this dataset, generate insights, or group MRR by plan/region",
+                placeholderPrompts: [
+                  "Explain this dataset in plain language",
+                  "Group by country -> plan and show metrics",
+                  "Show churn-risk accounts with reasons",
+                  "Top accounts by MRR with insights",
+                ],
+                placeholderIntervalMs: 2800,
+                runButtonLabel: "Run AI Query",
+                applyRowFilter: true,
+              },
+            }}
+          />
+        </section>
+
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+              Custom Search Bar (Plugin-Controlled)
+            </h2>
+            <p className="text-xs text-grey-300 dark:text-slate-400">
+              Built-in toolbar disabled. External UI controls the search plugin
+              through props.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <label className="inline-flex items-center gap-2 text-xs text-grey-300 dark:text-slate-400">
+              <input
+                type="checkbox"
+                checked={customSearchEnabled}
+                onChange={(event) => setCustomSearchEnabled(event.target.checked)}
+              />
+              Enable grid search plugin
+            </label>
+            <input
+              value={customSearchQuery}
+              onChange={(event) => setCustomSearchQuery(event.target.value)}
+              placeholder="Custom search (company, owner, region, plan...)"
+              className="h-9 w-full max-w-xl rounded-lg border border-grey-100 bg-white px-3 text-xs sm:text-sm text-dark-200 outline-none transition-colors hover:border-grey-200 focus:border-primary-400 dark:bg-slate-950 dark:border-slate-800 dark:text-slate-100"
+            />
+            <button
+              type="button"
+              onClick={() => setCustomSearchQuery("")}
+              className="inline-flex h-9 items-center justify-center rounded-lg border border-grey-100 px-3 text-xs text-grey-300 transition-colors hover:text-dark-200 hover:border-grey-200 dark:border-slate-700 dark:text-slate-300 dark:hover:text-slate-100"
+            >
+              Clear
+            </button>
+          </div>
+          <AdvancedTable<Account>
+            data={SAMPLE_DATA}
+            columns={BASE_COLUMNS}
+            defaultPageSize={8}
+            pagination
+            sortable
+            resizable
+            rowReorderable={false}
+            search={{
+              enabled: customSearchEnabled,
+              showToolbar: false,
+              standard: {
+                matcher: accountStandardSearchMatcher,
+                query: customSearchQuery,
+                onQueryChange: setCustomSearchQuery,
+              },
+            }}
           />
         </section>
 

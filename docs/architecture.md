@@ -118,6 +118,7 @@ Built-in priorities:
 FEATURE_PLUGIN_PRIORITY = {
   tree: 1,
   filtering: 2,
+  aiSearch: 2.5,
   sorting: 3,
   rowReorder: 4,
   pagination: 5,
@@ -131,12 +132,13 @@ Execution order:
 
 1. tree
 2. filtering
-3. sorting
-4. rowReorder
-5. pagination
-6. rules
-7. workflow
-8. audit
+3. aiSearch
+4. sorting
+5. rowReorder
+6. pagination
+7. rules
+8. workflow
+9. audit
 
 ### Tree
 
@@ -149,6 +151,12 @@ Execution order:
 - Applies column + global filters in `transformRows`.
 - When tree metadata exists, it preserves ancestor visibility for matching descendants.
 - Exposes counts through `getPublicApi`.
+
+### AI Search
+
+- Executes as a standard feature plugin in `transformRows`.
+- Applies AI-provided `matchedRowIds` deterministically while preserving tree ancestors.
+- Exposes AI state + counts through plugin public API, so existing pagination and plugin registry work without special cases.
 
 ### Sorting
 
