@@ -80,6 +80,68 @@ export default function Page() {
 
 ---
 
+# 🤖 AI Command Layer (Optional)
+
+RGGrid ships with an optional component-based AI layer:
+
+- `AIEnhancedGrid`: AI command bar + AI behaviors on top of `RGGrid`
+- `AIGridExperience`: full demo-ready shell (header, stats, prompt deck, AI grid)
+
+Provider setup is plugin-style and environment-driven, so each app can define its own LLM vendors/models.
+
+```bash
+AI_GRID_PROVIDER_PLUGINS='[
+  {
+    "id":"my-openai",
+    "label":"OpenAI",
+    "kind":"openai-compatible",
+    "models":["gpt-4o","gpt-4o-mini"],
+    "defaultModel":"gpt-4o",
+    "endpoint":"https://api.openai.com/v1/chat/completions",
+    "apiKeyEnvVar":"OPENAI_API_KEY"
+  }
+]'
+AI_GRID_DEFAULT_PROVIDER=my-openai
+OPENAI_API_KEY=...
+```
+
+Quick reference:
+- `/docs/ai-grid-component.md`
+- `/docs/examples/nextjs/README.md` (copy/paste starter templates)
+- API routes required by the AI UI:
+  - `/api/ai/providers`
+  - `/api/ai/grid-command`
+  - `/api/ai/grid-insights`
+  - `/api/ai/grid-rule-suggestions`
+
+Example:
+
+```tsx
+import "@rg-grid/rg-grid/styles.css";
+import { AIGridExperience } from "@rg-grid/rg-grid";
+
+<AIGridExperience
+  data={data}
+  columns={columns}
+  baseProps={{
+    pagination: true,
+    defaultPageSize: 25,
+    sortable: true,
+    resizable: true,
+    theme: "light",
+    showThemeSwitch: false,
+  }}
+  endpoints={{
+    providersPath: "/api/ai/providers",
+    gridCommandPath: "/api/ai/grid-command",
+    gridInsightsPath: "/api/ai/grid-insights",
+    gridRuleSuggestionsPath: "/api/ai/grid-rule-suggestions",
+  }}
+/>;
+```
+
+---
+
 # ✨ Feature Highlights
 
 ### Core Grid

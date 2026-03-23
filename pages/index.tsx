@@ -1267,6 +1267,7 @@ const ORG_COLUMNS: Column<OrgMember>[] = [
     render: (_value, row) => (
       <div className="flex items-center gap-2 min-w-0">
         {row.avatar ? (
+          // eslint-disable-next-line @next/next/no-img-element
           <img
             src={row.avatar}
             alt={`${row.name} avatar`}
@@ -1353,6 +1354,7 @@ const MEDIA_COLUMNS: Column<MediaNode>[] = [
     render: (_value, row) => (
       <div className="flex items-center gap-2 min-w-0">
         {row.cover ? (
+          // eslint-disable-next-line @next/next/no-img-element
           <img
             src={row.cover}
             alt={`${row.title} cover`}

@@ -1,0 +1,64 @@
+import type { Column, RGGridProps } from "@rg-grid/rg-grid";
+import { AIGridExperience } from "@rg-grid/rg-grid";
+
+type AccountRow = {
+  id: number;
+  company: string;
+  region: string;
+  owner: string;
+  mrr: number;
+  status: "active" | "trial" | "paused" | "churned";
+  plan: "starter" | "growth" | "enterprise";
+};
+
+const data: AccountRow[] = [
+  { id: 1, company: "Northwind", region: "APAC", owner: "Ava", mrr: 12000, status: "active", plan: "growth" },
+  { id: 2, company: "Nimbus", region: "EMEA", owner: "Noah", mrr: 800, status: "trial", plan: "starter" },
+  { id: 3, company: "Stratos", region: "Americas", owner: "Priya", mrr: 34000, status: "active", plan: "enterprise" },
+];
+
+const columns: Column<AccountRow>[] = [
+  { key: "id", label: "ID", width: 70, sortable: true, align: "center" },
+  { key: "company", label: "Company", sortable: true, showFilter: true },
+  { key: "region", label: "Region", sortable: true, showFilter: true },
+  { key: "owner", label: "Owner", sortable: true, showFilter: true },
+  { key: "plan", label: "Plan", sortable: true, showFilter: true },
+  { key: "status", label: "Status", sortable: true, showFilter: true },
+  {
+    key: "mrr",
+    label: "MRR",
+    sortable: true,
+    align: "right",
+    render: (value) => `$${Number(value).toLocaleString()}`,
+  },
+];
+
+const baseProps: Partial<RGGridProps<AccountRow>> = {
+  pagination: true,
+  defaultPageSize: 25,
+  sortable: true,
+  resizable: true,
+  theme: "light",
+  showThemeSwitch: false,
+  getRowId: (row) => row.id,
+};
+
+export default function AIGridDemoPage() {
+  return (
+    <AIGridExperience
+      data={data}
+      columns={columns}
+      baseProps={baseProps}
+      endpoints={{
+        providersPath: "/api/ai/providers",
+        gridCommandPath: "/api/ai/grid-command",
+        gridInsightsPath: "/api/ai/grid-insights",
+        gridRuleSuggestionsPath: "/api/ai/grid-rule-suggestions",
+      }}
+      header={{
+        title: "AI Grid Demo",
+        description: "Use prompts to group, sort, filter, get insights, and apply suggested rules.",
+      }}
+    />
+  );
+}

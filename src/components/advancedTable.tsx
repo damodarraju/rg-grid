@@ -336,8 +336,11 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
   // Framework-agnostic readiness flag — resolves after first client paint
   const [isRouterReady, setIsRouterReady] = useState(false);
-  const safeColumns = Array.isArray(columns) ? columns : [];
-  const safeData = Array.isArray(data) ? data : [];
+  const safeColumns = useMemo(
+    () => (Array.isArray(columns) ? columns : []),
+    [columns],
+  );
+  const safeData = useMemo(() => (Array.isArray(data) ? data : []), [data]);
   const [tableData, setTableData] = useState<T[]>(safeData);
   const tableDataRef = useRef<T[]>(safeData);
   const resolvedMaxBodyHeight =
@@ -553,7 +556,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [isRouterReady]);
+  }, [isRouterReady, currentPage, rowsPerPage]);
 
   // Update URL when page or pageSize changes (only for user actions)
   useEffect(() => {
@@ -798,7 +801,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
       return { previousRow, nextRow };
     },
-    [getValue, onDataChangeHandlers, resolveRowId],
+    [onDataChangeHandlers, resolveRowId],
   );
 
   const gridApi = useMemo<GridApi<T>>(
@@ -807,7 +810,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       getValue,
       updateCell,
     }),
-    [getValue, resolveRowId, updateCell],
+    [resolveRowId, updateCell],
   );
 
   const { rows: viewRows, pluginApis: pluginApiMap } = useFeaturePipeline<T>({
@@ -1501,7 +1504,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
 
         {/* Active Filter Chips */}
         {Object.entries(activeFilters).some(
-          ([_, values]) => values.length > 0,
+          ([, values]) => values.length > 0,
         ) && (
           <div className="flex flex-wrap gap-2 mb-3 items-center">
             {Object.entries(activeFilters).map(([colKey, values]) =>

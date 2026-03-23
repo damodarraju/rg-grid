@@ -1,0 +1,147 @@
+import type { NextApiRequest, NextApiResponse } from "next";
+import {
+  callClaude,
+  callOpenAICompat,
+  findProviderConfig,
+  mapProviderError,
+  resolveProviderRegistry,
+  stripMarkdownFences,
+  type AIGridError,
+  type RuleSuggestionsResponse,
+} from "@rg-grid/rg-grid";
+
+const RULE_SUGGESTION_SYSTEM_PROMPT = `
+You are a business rules analyst.
+Return strict JSON:
+{
+  "suggestions": [
+    {
+      "id": "rule_1",
+      "title": "Short label",
+      "rationale": "Why this is useful",
+      "rule": {
+        "column": "exact_column_name",
+        "condition": "< 1000",
+        "action": "error|warn|info",
+        "message": "Message shown on row"
+      }
+    }
+  ]
+}
+Suggest 3-6 specific rules based on data. No markdown.
+`.trim();
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object";
+
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().length > 0;
+
+const sanitizeSuggestions = (raw: unknown): RuleSuggestionsResponse => {
+  const fallback: RuleSuggestionsResponse = { suggestions: [] };
+  if (!isRecord(raw) || !Array.isArray(raw.suggestions)) return fallback;
+
+  const validActions = new Set(["error", "warn", "info"]);
+  const suggestions = raw.suggestions
+    .filter(isRecord)
+    .map((entry, index) => {
+      const rule = isRecord(entry.rule) ? entry.rule : null;
+      if (!rule) return null;
+      if (!isNonEmptyString(rule.column)) return null;
+      if (!isNonEmptyString(rule.condition)) return null;
+      if (!validActions.has(String(rule.action))) return null;
+
+      return {
+        id: isNonEmptyString(entry.id) ? entry.id : `rule_${index}`,
+        title: isNonEmptyString(entry.title) ? entry.title : "Suggested rule",
+        rationale: isNonEmptyString(entry.rationale) ? entry.rationale : "",
+        rule: {
+          column: rule.column.trim(),
+          condition: rule.condition.trim(),
+          action: rule.action as "error" | "warn" | "info",
+          message: isNonEmptyString(rule.message) ? rule.message : "",
+        },
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  return { suggestions };
+};
+
+export default async function handler(
+  req: NextApiRequest,
+  res: NextApiResponse,
+) {
+  if (req.method !== "POST") return res.status(405).end();
+
+  const body = isRecord(req.body) ? req.body : {};
+  const columnNames = Array.isArray(body.columnNames)
+    ? body.columnNames.filter((column): column is string => isNonEmptyString(column))
+    : [];
+  const dataSample = body.dataSample;
+  if (!columnNames.length || !dataSample) {
+    return res.status(400).json({
+      code: "NO_COLUMNS",
+      message: "columnNames and dataSample are required",
+      retryable: false,
+    } satisfies AIGridError);
+  }
+
+  const registry = resolveProviderRegistry();
+  const providerId = isNonEmptyString(body.provider)
+    ? body.provider.trim()
+    : registry.defaultProvider;
+  const provider = findProviderConfig(registry, providerId);
+  if (!provider) return res.status(400).json({ error: `Unknown provider: ${providerId}` });
+
+  const requestedModel = isNonEmptyString(body.model) ? body.model.trim() : "";
+  const model =
+    requestedModel && provider.models.includes(requestedModel)
+      ? requestedModel
+      : provider.defaultModel;
+
+  const apiKey = process.env[provider.apiKeyEnvVar];
+  if (!apiKey) {
+    return res.status(500).json({
+      code: "MISSING_API_KEY",
+      message: `${provider.label} is not configured. Set ${provider.apiKeyEnvVar} in your environment.`,
+      retryable: false,
+    } satisfies AIGridError);
+  }
+
+  try {
+    const userPrompt = `Columns: ${columnNames.join(", ")}\n\nData:\n${JSON.stringify(dataSample, null, 2)}`;
+    const rawText =
+      provider.kind === "anthropic"
+        ? await callClaude(
+            RULE_SUGGESTION_SYSTEM_PROMPT,
+            userPrompt,
+            model,
+            apiKey,
+            provider.endpoint,
+          )
+        : await callOpenAICompat(
+            provider.endpoint,
+            RULE_SUGGESTION_SYSTEM_PROMPT,
+            userPrompt,
+            model,
+            apiKey,
+          );
+
+    const cleaned = stripMarkdownFences(rawText);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch {
+      return res.status(422).json({
+        code: "PARSE_FAILED",
+        message: "The AI returned an unreadable response. Please try again.",
+        retryable: true,
+      } satisfies AIGridError);
+    }
+
+    return res.status(200).json(sanitizeSuggestions(parsed));
+  } catch (error) {
+    return res.status(500).json(mapProviderError(error));
+  }
+}

@@ -3,8 +3,8 @@ import { useCallback, useRef, useState } from "react";
 export type AuditLog = {
   rowId: string | number;
   column: string;
-  oldValue: any;
-  newValue: any;
+  oldValue: unknown;
+  newValue: unknown;
   timestamp: number;
   user?: string;
 };

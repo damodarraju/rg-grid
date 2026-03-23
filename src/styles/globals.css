@@ -246,3 +246,38 @@ body {
 .toast-progress.Toastify__progress-bar--error {
   background: #f55d5d !important;
 }
+
+/* Demo layout: force left-aligned column header labels without changing cell alignment */
+.ai-demo-grid .rg-grid th .group > div:first-child {
+  justify-content: flex-start !important;
+  text-align: left;
+}
+
+.ai-demo-grid .rg-grid th .group > div:first-child > span {
+  text-align: left;
+}
+
+/* Demo page: enforce small-radius styling across RGGrid internals */
+.ai-demo-grid .rg-grid {
+  --rg-radius-xs: 4px;
+  --rg-radius-sm: 4px;
+  --rg-radius-md: 4px;
+  --rg-radius-lg: 4px;
+  --rg-radius-xl: 4px;
+  --rg-radius-pill: 4px;
+  --rg-bg-canvas: #ffffff;
+  --rg-bg-surface: #ffffff;
+  --rg-bg-surface-subtle: #f8fafc;
+  --rg-bg-row-alt: #f8fafc;
+  --rg-bg-row-hover: #eef2f7;
+  --rg-bg-toolbar: #f8fafc;
+  --rg-border-card: #dbe3ec;
+  --rg-border-subtle: #e3e8ef;
+  --rg-border-divider: #e6edf5;
+  background-color: #ffffff;
+}
+
+/* Demo page: make rounded-sm visibly rounded while keeping compact corners */
+.ai-demo-page .rounded-sm {
+  border-radius: 4px !important;
+}

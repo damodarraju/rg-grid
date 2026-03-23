@@ -1,0 +1,133 @@
+import type { NextApiRequest, NextApiResponse } from "next";
+import {
+  RGGRID_MANIFEST,
+  callClaude,
+  callOpenAICompat,
+  findProviderConfig,
+  mapProviderError,
+  resolveProviderRegistry,
+  stripMarkdownFences,
+  type AIGridError,
+  type GridIntent,
+} from "@rg-grid/rg-grid";
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object";
+
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().length > 0;
+
+const clamp01 = (value: number): number => {
+  if (Number.isNaN(value)) return 0;
+  if (value < 0) return 0;
+  if (value > 1) return 1;
+  return value;
+};
+
+const buildSystemPrompt = (columnNames: string[]): string =>
+  `${RGGRID_MANIFEST}\n\n## Available columns in the current grid\n${columnNames.map((c) => `- ${c}`).join("\n")}\n\nRemember: respond ONLY with valid JSON. No markdown, no explanation.`;
+
+const FALLBACK_INTENT: GridIntent = {
+  intent: "Could not confidently map the command to grid actions",
+  confidence: 0.3,
+};
+
+export default async function handler(
+  req: NextApiRequest,
+  res: NextApiResponse,
+) {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+
+  const body = isRecord(req.body) ? req.body : {};
+  const prompt = isNonEmptyString(body.prompt) ? body.prompt.trim() : "";
+  const columnNames = Array.isArray(body.columnNames)
+    ? body.columnNames
+        .filter((column): column is string => isNonEmptyString(column))
+        .map((column) => column.trim())
+    : [];
+
+  if (!prompt || columnNames.length === 0) {
+    return res.status(400).json({
+      code: "NO_COLUMNS",
+      message: "prompt and columnNames are required",
+      retryable: false,
+    } satisfies AIGridError);
+  }
+
+  const registry = resolveProviderRegistry();
+  const providerId = isNonEmptyString(body.provider)
+    ? body.provider.trim()
+    : registry.defaultProvider;
+  const provider = findProviderConfig(registry, providerId);
+  if (!provider) {
+    return res.status(400).json({ error: `Unknown provider: ${providerId}` });
+  }
+
+  const requestedModel = isNonEmptyString(body.model) ? body.model.trim() : "";
+  const model =
+    requestedModel && provider.models.includes(requestedModel)
+      ? requestedModel
+      : provider.defaultModel;
+
+  const apiKey = process.env[provider.apiKeyEnvVar];
+  if (!apiKey) {
+    return res.status(500).json({
+      code: "MISSING_API_KEY",
+      message: `${provider.label} is not configured. Set ${provider.apiKeyEnvVar} in your environment.`,
+      retryable: false,
+    } satisfies AIGridError);
+  }
+
+  try {
+    const systemPrompt = buildSystemPrompt(columnNames);
+    const rawText =
+      provider.kind === "anthropic"
+        ? await callClaude(
+            systemPrompt,
+            prompt,
+            model,
+            apiKey,
+            provider.endpoint,
+          )
+        : await callOpenAICompat(
+            provider.endpoint,
+            systemPrompt,
+            prompt,
+            model,
+            apiKey,
+          );
+
+    const cleaned = stripMarkdownFences(rawText);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch {
+      return res.status(422).json({
+        code: "PARSE_FAILED",
+        message: "The AI returned an unreadable response. Please try again.",
+        retryable: true,
+      } satisfies AIGridError);
+    }
+
+    if (!isRecord(parsed)) {
+      return res.status(200).json(FALLBACK_INTENT);
+    }
+
+    const intentText = isNonEmptyString(parsed.intent)
+      ? parsed.intent.trim()
+      : FALLBACK_INTENT.intent;
+    const confidence =
+      typeof parsed.confidence === "number" ? clamp01(parsed.confidence) : 0.3;
+
+    return res.status(200).json({
+      ...parsed,
+      intent: intentText,
+      confidence,
+    });
+  } catch (error) {
+    return res.status(500).json(mapProviderError(error));
+  }
+}

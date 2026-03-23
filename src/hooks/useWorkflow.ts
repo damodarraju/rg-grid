@@ -15,17 +15,22 @@ export type WorkflowApi<T> = {
 };
 
 type UseWorkflowOptions<T> = {
-  getValue?: (row: T, column: string) => any;
+  getValue?: (row: T, column: string) => unknown;
 };
 
-const defaultGetValue = (row: any, key: string) => {
-  if (!row || !key) return undefined;
-  return key.split(".").reduce((acc, part) => {
-    if (acc && typeof acc === "object" && part in acc) {
-      return acc[part];
+const defaultGetValue = (row: unknown, key: string): unknown => {
+  if (!row || typeof row !== "object" || !key) return undefined;
+
+  let current: unknown = row;
+  for (const part of key.split(".")) {
+    if (current && typeof current === "object" && part in current) {
+      current = (current as Record<string, unknown>)[part];
+      continue;
     }
     return undefined;
-  }, row);
+  }
+
+  return current;
 };
 
 export const useWorkflow = <T,>(

@@ -4,11 +4,11 @@ export type RuleAction = "error" | "warn" | "info";
 
 export type RuleContext = {
   signal: AbortSignal;
-  cache: Map<string, any>;
+  cache: Map<string, unknown>;
 };
 
 export type RuleCondition<T> = (
-  value: any,
+  value: unknown,
   row: T,
   context: RuleContext,
 ) => boolean | Promise<boolean>;
@@ -26,7 +26,7 @@ export type RuleMatch<T> = {
   rule: Rule<T>;
   column: string;
   row: T;
-  value: any;
+  value: unknown;
 };
 
 export type CellRuleMeta<T> = {
@@ -42,21 +42,31 @@ export type GridRulesState<T> = {
 
 type UseGridRulesOptions<T> = {
   getRowId?: (row: T, index: number) => string | number;
-  getValue?: (row: T, column: string) => any;
+  getValue?: (row: T, column: string) => unknown;
 };
 
-const defaultGetValue = (obj: any, key: string): any => {
-  if (!obj || !key) return undefined;
-  return key.split(".").reduce((acc, part) => {
-    if (acc && typeof acc === "object" && part in acc) {
-      return acc[part];
+const defaultGetValue = (obj: unknown, key: string): unknown => {
+  if (!obj || typeof obj !== "object" || !key) return undefined;
+
+  let current: unknown = obj;
+  for (const part of key.split(".")) {
+    if (current && typeof current === "object" && part in current) {
+      current = (current as Record<string, unknown>)[part];
+      continue;
     }
     return undefined;
-  }, obj);
+  }
+
+  return current;
 };
 
-const isPromiseLike = (value: any): value is Promise<any> =>
-  value && typeof value.then === "function";
+const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
+  Boolean(
+    value &&
+      (typeof value === "object" || typeof value === "function") &&
+      "then" in value &&
+      typeof (value as PromiseLike<unknown>).then === "function",
+  );
 
 const getActionPriority = (action: RuleAction) => {
   switch (action) {
