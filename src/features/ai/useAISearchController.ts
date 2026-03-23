@@ -1,11 +1,14 @@
 import { useCallback, useRef, useState } from "react";
 import type { Column } from "../../components/advancedTable";
 import type {
+  AISearchPlanExecutor,
+  AISearchPlanValidator,
   AISearchExecutor,
   AISearchRequest,
   AISearchResult,
   AISearchState,
 } from "./types";
+import { executeAIQueryPlan, validateAIQueryPlan } from "./plan";
 
 type UseAISearchControllerOptions<T> = {
   enabled: boolean;
@@ -13,7 +16,15 @@ type UseAISearchControllerOptions<T> = {
   model: string;
   rows: T[];
   columns: Column<T>[];
+  requestMetadata?: Record<string, unknown>;
   executor?: AISearchExecutor<T>;
+  enablePlanExecution?: boolean;
+  planValidator?: AISearchPlanValidator;
+  planExecutor?: AISearchPlanExecutor<T>;
+  onPlanValidationError?: (
+    errors: string[],
+    request: AISearchRequest<T>,
+  ) => void;
   getRowId: (row: T, index: number) => string | number;
   getValue: (row: T, columnKey: string) => unknown;
   emptyQueryMessage?: string;
@@ -48,7 +59,12 @@ export const useAISearchController = <T,>({
   model,
   rows,
   columns,
+  requestMetadata,
   executor,
+  enablePlanExecution = true,
+  planValidator,
+  planExecutor,
+  onPlanValidationError,
   getRowId,
   getValue,
   emptyQueryMessage,
@@ -85,6 +101,7 @@ export const useAISearchController = <T,>({
         columns,
         getRowId,
         getValue,
+        metadata: requestMetadata,
       };
 
       if (!nextQuery) {
@@ -127,7 +144,41 @@ export const useAISearchController = <T,>({
       }));
 
       try {
-        const result = await executor(request);
+        const baseResult = await executor(request);
+        let result = baseResult;
+
+        if (enablePlanExecution && baseResult.plan) {
+          const validator = planValidator ?? validateAIQueryPlan;
+          const validation = validator(baseResult.plan, {
+            columns: columns.map((column) => ({
+              key: String(column.key),
+              label: column.label,
+            })),
+          });
+
+          if (validation.plan) {
+            const executorFn = planExecutor ?? executeAIQueryPlan;
+            result = executorFn(validation.plan, {
+              request,
+              baseResult: {
+                ...baseResult,
+                plan: validation.plan,
+              },
+            });
+          } else if (validation.errors.length > 0) {
+            onPlanValidationError?.(validation.errors, request);
+            result = {
+              ...baseResult,
+              metadata: {
+                ...(baseResult.metadata ?? {}),
+                planExecution: {
+                  applied: false,
+                  errors: validation.errors,
+                },
+              },
+            };
+          }
+        }
 
         if (requestIdRef.current !== requestId) {
           return null;
@@ -164,13 +215,18 @@ export const useAISearchController = <T,>({
       columns,
       emptyQueryMessage,
       enabled,
+      enablePlanExecution,
       executor,
       getRowId,
       getValue,
       model,
       onError,
+      onPlanValidationError,
       onResult,
+      planExecutor,
+      planValidator,
       query,
+      requestMetadata,
       rows,
     ],
   );

@@ -1,0 +1,42 @@
+services:
+  backend-api:
+    build:
+      context: ./backend-api
+      dockerfile: Dockerfile
+    environment:
+      PORT: 8080
+      HOST: 0.0.0.0
+      DATASET_ROWS: 100000
+      ROW_EXECUTION_CAP: 100000
+      CORS_ORIGIN: http://localhost:3000
+      REQUEST_TIMEOUT_MS: 30000
+      BODY_LIMIT_BYTES: 1048576
+      RATE_LIMIT_WINDOW_MS: 60000
+      QUERY_RATE_LIMIT_MAX: 240
+      AI_RATE_LIMIT_MAX: 60
+      PERF_RATE_LIMIT_MAX: 10
+      TRUST_PROXY: "false"
+      LOG_LEVEL: info
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      NEXT_PUBLIC_RGGRID_BACKEND_URL: http://backend-api:8080
+      AI_PROVIDER: openai
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY:-}
+      AI_PROVIDER_TIMEOUT_MS: 18000
+    depends_on:
+      - backend-api
+    ports:
+      - "3000:3000"
+    restart: unless-stopped

@@ -1,11 +1,19 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import AdvancedTable, {
   Column,
   type RGGridHandle,
+  type RemoteDataSource,
 } from "@/components/advancedTable";
 import type { Rule } from "@/hooks/useGridRules";
 import type { AuditLog } from "@/hooks/useAuditTrail";
 import type { AISearchExecutor, AISearchResult } from "@/features/ai/types";
+import { fetchJson } from "@/utils/http";
+
+const BACKEND_BASE_URL =
+  process.env.NEXT_PUBLIC_RGGRID_BACKEND_URL ?? "http://localhost:8080";
+const AI_REQUEST_TIMEOUT_MS = 18000;
+const REMOTE_QUERY_TIMEOUT_MS = 15000;
 
 type Account = {
   id: number;
@@ -66,32 +74,31 @@ const accountAiSearchExecutor: AISearchExecutor<Account> = async ({
   model,
   rows,
   columns,
+  metadata,
 }) => {
-  const response = await fetch("/api/ai/search", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
+  return fetchJson<AISearchResult>(
+    "/api/ai/search",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        query,
+        model,
+        rows,
+        columns: columns.map((column) => ({
+          key: String(column.key),
+          label: column.label,
+        })),
+        metadata,
+      }),
     },
-    body: JSON.stringify({
-      query,
-      model,
-      rows,
-      columns: columns.map((column) => ({
-        key: String(column.key),
-        label: column.label,
-      })),
-    }),
-  });
-
-  const payload = (await response.json()) as AISearchResult & {
-    error?: string;
-  };
-
-  if (!response.ok) {
-    throw new Error(payload.error || "AI search request failed");
-  }
-
-  return payload;
+    {
+      timeoutMs: AI_REQUEST_TIMEOUT_MS,
+      retries: 1,
+    },
+  );
 };
 
 const SAMPLE_DATA: Account[] = [
@@ -1568,17 +1575,63 @@ export default function Home() {
   );
   const [customSearchEnabled, setCustomSearchEnabled] = useState(true);
   const [customSearchQuery, setCustomSearchQuery] = useState("");
+  const remoteDataSource = useMemo<RemoteDataSource<Account>>(
+    () => ({
+      fetchRows: async (request, context) => {
+        const payload = await fetchJson<{
+          rows?: Account[];
+          totalRows?: number;
+          metadata?: Record<string, unknown>;
+        }>(
+          `${BACKEND_BASE_URL}/api/v1/query`,
+          {
+            method: "POST",
+            signal: context.signal,
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(request),
+          },
+          {
+            timeoutMs: REMOTE_QUERY_TIMEOUT_MS,
+            retries: 1,
+            signal: context.signal,
+          },
+        );
+
+        return {
+          rows: Array.isArray(payload.rows) ? payload.rows : [],
+          totalRows:
+            typeof payload.totalRows === "number" && Number.isFinite(payload.totalRows)
+              ? payload.totalRows
+              : 0,
+          metadata: payload.metadata,
+        };
+      },
+    }),
+    [],
+  );
 
   return (
     <main className="p-8 min-h-screen bg-white-150 dark:bg-slate-950 transition-colors duration-200">
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold text-dark-300 dark:text-slate-100">
-          RGGrid Company Accounts
-        </h1>
-        <p className="text-sm text-grey-300 mt-1 dark:text-slate-400">
-          {SAMPLE_DATA.length} accounts · sorting, filtering, pagination &amp;
-          column resizing
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-semibold text-dark-300 dark:text-slate-100">
+              RGGrid Company Accounts
+            </h1>
+            <p className="text-sm text-grey-300 mt-1 dark:text-slate-400">
+              {SAMPLE_DATA.length} accounts · sorting, filtering, pagination &amp;
+              column resizing
+            </p>
+          </div>
+          <Link
+            href="/backend-demo"
+            className="inline-flex items-center rounded-lg border border-grey-100 px-3 py-2 text-xs text-grey-300 transition-colors hover:text-dark-200 hover:border-grey-200"
+          >
+            Open Backend Demo
+          </Link>
+        </div>
       </div>
 
       <div className="space-y-12">
@@ -1637,6 +1690,66 @@ export default function Home() {
                 placeholderIntervalMs: 2800,
                 runButtonLabel: "Run AI Query",
                 applyRowFilter: true,
+              },
+            }}
+          />
+        </section>
+
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-dark-300 dark:text-slate-100">
+              Remote Data Source (Server-Side Pattern)
+            </h2>
+            <p className="text-xs text-grey-300 dark:text-slate-400">
+              Server-backed query execution with remote filtering, sorting,
+              pagination, and AI plan-only context requests on a 100k-row dataset.
+            </p>
+          </div>
+          <AdvancedTable<Account>
+            data={[]}
+            remoteDataSource={remoteDataSource}
+            columns={BASE_COLUMNS}
+            defaultPageSize={25}
+            pagination
+            sortable
+            resizable
+            rowReorderable={false}
+            search={{
+              defaultMode: "standard",
+              standardPlaceholder: "Server-side search (100k+ rows demo)…",
+              standard: {
+                matcher: accountStandardSearchMatcher,
+              },
+              ai: {
+                enabled: true,
+                requestMode: "plan-only",
+                maxContextRows: 60,
+                defaultModel: "openai/gpt-5-mini",
+                models: [
+                  { id: "openai/gpt-5-mini", label: "OpenAI · GPT-5 mini" },
+                  {
+                    id: "groq/llama-3.3-70b-versatile",
+                    label: "Groq · Llama 3.3 70B Versatile",
+                  },
+                  {
+                    id: "gemini/gemini-1.5-flash",
+                    label: "Gemini · 1.5 Flash",
+                  },
+                  {
+                    id: "huggingface/meta-llama/Meta-Llama-3-8B-Instruct",
+                    label: "Hugging Face · Llama 3 8B Instruct",
+                  },
+                ],
+                executor: accountAiSearchExecutor,
+                placeholder:
+                  "Plan-only mode: ask for grouping, ranking, and server-side query plans",
+                placeholderPrompts: [
+                  "Group by country then plan and show MRR",
+                  "Top 20 companies by MRR",
+                  "Filter At Risk accounts and sort by renewal date",
+                ],
+                runButtonLabel: "Run AI Query",
+                applyRowFilter: false,
               },
             }}
           />

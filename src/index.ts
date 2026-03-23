@@ -2,6 +2,12 @@
 export { default as RGGrid } from "./components/advancedTable";
 export type { AdvancedTableProps as RGGridProps } from "./components/advancedTable";
 export type { Column } from "./components/advancedTable";
+export type {
+  RemoteDataSort,
+  RemoteDataRequest,
+  RemoteDataResult,
+  RemoteDataSource,
+} from "./components/advancedTable";
 
 // ─── Standalone components ────────────────────────────────────────────────────
 export { DarkLightModeSwitch } from "./components/darkLightModeSwitch";
@@ -43,8 +49,23 @@ export type {
   AISearchGroupedMetric,
   AISearchGroupedMetricValue,
   AISearchUiHints,
+  AIQueryPlan,
+  AIQueryPlanIntent,
+  AIQueryPlanFilter,
+  AIQueryPlanFilterOperator,
+  AIQueryPlanMetric,
+  AIQueryPlanMetricAggregate,
+  AIQueryPlanMetricFormat,
+  AIQueryPlanDateBucket,
+  AIQueryPlanDateBucketUnit,
+  AIQueryPlanSort,
   AISearchRequest,
   AISearchExecutor,
+  AISearchPlanValidatorContext,
+  AISearchPlanValidationResult,
+  AISearchPlanValidator,
+  AISearchPlanExecutionContext,
+  AISearchPlanExecutor,
   AISearchState,
   AISearchStatus,
   AISearchFeaturePluginApi,
@@ -81,6 +102,7 @@ export { useRowReorderFeaturePlugin } from "./features/reorder/useRowReorderFeat
 export { usePaginationFeaturePlugin } from "./features/pagination/usePaginationFeaturePlugin";
 export { useAISearchFeaturePlugin } from "./features/ai/useAISearchFeaturePlugin";
 export { useAISearchController } from "./features/ai/useAISearchController";
+export { validateAIQueryPlan, executeAIQueryPlan } from "./features/ai/plan";
 export { useTreePlugin } from "./plugins/treePlugin";
 export { useRulesPlugin } from "./plugins/rulesPlugin";
 export { useAuditPlugin } from "./plugins/auditPlugin";

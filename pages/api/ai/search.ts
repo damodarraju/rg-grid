@@ -1,15 +1,19 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import type {
+  AIQueryPlan,
+  AIQueryPlanDateBucketUnit,
   AISearchGroupedMetric,
   AISearchGroupedSection,
   AISearchResult,
 } from "@/features/ai/types";
+import { validateAIQueryPlan } from "@/features/ai/plan";
 
 type SearchRequestBody = {
   query?: unknown;
   model?: unknown;
   rows?: unknown;
   columns?: unknown;
+  metadata?: unknown;
 };
 
 type QueryColumn = {
@@ -34,11 +38,32 @@ type ProviderInput = {
   model: string;
   rows: QueryRow[];
   columns: QueryColumn[];
+  metadata?: Record<string, unknown>;
+};
+
+type QueryIntentSignals = {
+  wantsGrouping: boolean;
+  wantsRanking: boolean;
+  wantsFiltering: boolean;
+  wantsMetrics: boolean;
+  wantsPivot: boolean;
+  wantsExplanation: boolean;
+};
+
+type ResultQualityAssessment = {
+  score: number;
+  blockers: string[];
+  notes: string[];
 };
 
 const MAX_ROWS_FOR_MODEL = 120;
+const MAX_QUERY_LENGTH = 600;
 const DEFAULT_MODEL = "gpt-5-mini";
 const DEFAULT_RANK_LIMIT = 10;
+const DEFAULT_PROVIDER_TIMEOUT_MS = 18000;
+const MAX_PROVIDER_TIMEOUT_MS = 60000;
+const DEFAULT_API_RATE_LIMIT_MAX = 120;
+const API_RATE_LIMIT_WINDOW_MS = 60000;
 const STOP_WORDS = new Set([
   "the",
   "and",
@@ -56,9 +81,33 @@ const STOP_WORDS = new Set([
   "dataset",
   "about",
 ]);
+const GROUP_BY_PARSE_NOISE_TOKENS = new Set([
+  "data",
+  "dataset",
+  "row",
+  "rows",
+  "record",
+  "records",
+  "metric",
+  "metrics",
+  "insight",
+  "insights",
+  "result",
+  "results",
+]);
+const GROUP_BY_TRAILING_CLAUSE_REGEX =
+  /\b(?:with|show|display|including|where|having|sorted|order(?:ed)?\s+by|top|bottom|limit|metrics?|insights?)\b.*$/i;
+
+const apiRateLimitBuckets = new Map<
+  string,
+  {
+    count: number;
+    resetAt: number;
+  }
+>();
 
 const ANALYTICS_SYSTEM_PROMPT =
-  "You are an analytics assistant for RGGrid. Respond with strict JSON only: {summary, explanation, insights, matchedRowIds, groupedMetrics, ui}. ui may include {presentation: 'tree-group'|'table', groupBy, groupByLevels, sortBy, sortDirection, limit, expandGroups}. Keep output concise and deterministic.";
+  "You are an analytics assistant for RGGrid. Respond with strict JSON only: {summary, explanation, insights, matchedRowIds, groupedMetrics, plan, ui}. plan should include deterministic operations like {intent, filters, groupBy, metrics, dateBuckets, sort, limit, topNPerGroup, includeGrandTotal, presentation}. presentation can be 'auto'|'tree-group'|'pivot'|'table'. ui may include {presentation: 'tree-group'|'pivot'|'table', groupBy, groupByLevels, sortBy, sortDirection, limit, topNPerGroup, includeGrandTotal, expandGroups}. Keep output concise and deterministic.";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -79,6 +128,96 @@ const parseProviderFromEnv = (): AIProvider | null => {
     return provider;
   }
   return null;
+};
+
+const resolveApiRateLimitMax = (): number => {
+  const raw = process.env.AI_API_RATE_LIMIT_MAX;
+  if (!raw) return DEFAULT_API_RATE_LIMIT_MAX;
+
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_API_RATE_LIMIT_MAX;
+  return Math.min(Math.max(parsed, 10), 5000);
+};
+
+const resolveClientIp = (req: NextApiRequest): string => {
+  const forwardedFor = req.headers["x-forwarded-for"];
+  if (typeof forwardedFor === "string" && forwardedFor.trim().length > 0) {
+    return forwardedFor.split(",")[0].trim();
+  }
+  return req.socket.remoteAddress ?? "unknown";
+};
+
+const enforceApiRateLimit = (req: NextApiRequest, res: NextApiResponse): boolean => {
+  const now = Date.now();
+  const key = resolveClientIp(req);
+  const maxRequests = resolveApiRateLimitMax();
+
+  const current = apiRateLimitBuckets.get(key);
+  const bucket =
+    !current || current.resetAt <= now
+      ? { count: 0, resetAt: now + API_RATE_LIMIT_WINDOW_MS }
+      : current;
+
+  bucket.count += 1;
+  apiRateLimitBuckets.set(key, bucket);
+
+  const remaining = Math.max(maxRequests - bucket.count, 0);
+  res.setHeader("X-RateLimit-Limit", String(maxRequests));
+  res.setHeader("X-RateLimit-Remaining", String(remaining));
+  res.setHeader("X-RateLimit-Reset", String(Math.ceil(bucket.resetAt / 1000)));
+
+  if (bucket.count <= maxRequests) return true;
+
+  const retryAfterSeconds = Math.max(
+    1,
+    Math.ceil((bucket.resetAt - now) / 1000),
+  );
+  res.setHeader("Retry-After", String(retryAfterSeconds));
+  res.status(429).json({ error: "Rate limit exceeded. Please retry shortly." });
+  return false;
+};
+
+const resolveProviderTimeoutMs = (): number => {
+  const raw = process.env.AI_PROVIDER_TIMEOUT_MS;
+  if (!raw) return DEFAULT_PROVIDER_TIMEOUT_MS;
+
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 3000) {
+    return DEFAULT_PROVIDER_TIMEOUT_MS;
+  }
+
+  return Math.min(parsed, MAX_PROVIDER_TIMEOUT_MS);
+};
+
+const postJsonWithTimeout = async (
+  url: string,
+  body: unknown,
+  headers: Record<string, string>,
+): Promise<unknown | null> => {
+  const controller = new AbortController();
+  const timeoutMs = resolveProviderTimeoutMs();
+  const timeout = setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) return null;
+    return (await response.json()) as unknown;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 };
 
 const resolveProviderSelection = (rawModel: string): ProviderSelection => {
@@ -228,22 +367,12 @@ const buildQueryTokens = (query: string): string[] => {
     );
 };
 
-const findGroupByColumn = (query: string, columns: QueryColumn[]): string | null => {
-  const match = query.match(/group(?:ed)?\s+by\s+([a-z0-9_.-]+)/i);
-  const candidate = match?.[1]?.trim().toLowerCase();
-
-  if (candidate) {
-    const direct = columns.find((column) => column.key.toLowerCase() === candidate);
-    if (direct) return direct.key;
-
-    const fuzzy = columns.find((column) => {
-      const normalized = column.key.toLowerCase();
-      return normalized.includes(candidate) || candidate.includes(normalized);
-    });
-    if (fuzzy) return fuzzy.key;
-  }
-
-  return null;
+const normalizeSemanticToken = (value: string): string => {
+  return value
+    .toLowerCase()
+    .replace(/[_./-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 };
 
 const parseGroupByCandidates = (query: string): string[] => {
@@ -261,17 +390,97 @@ const parseGroupByCandidates = (query: string): string[] => {
     .map((token) =>
       token
         .replace(/^group(?:ed)?\s+by\s+/i, "")
+        .replace(GROUP_BY_TRAILING_CLAUSE_REGEX, "")
+        .replace(/^[\s:]+/, "")
+        .replace(/[^\w.\s-]/g, " ")
+        .replace(/\s+/g, " ")
         .trim()
         .toLowerCase(),
     )
     .filter(
       (token) =>
         token.length > 0 &&
-        token !== "data" &&
-        token !== "dataset" &&
-        token !== "rows" &&
-        token !== "records",
+        !GROUP_BY_PARSE_NOISE_TOKENS.has(token),
     );
+};
+
+const resolveGroupByCandidate = (
+  candidate: string | undefined,
+  columns: QueryColumn[],
+): string | null => {
+  if (!candidate || candidate.trim().length === 0) return null;
+  const normalized = candidate.trim().toLowerCase();
+  const semanticCandidate = normalizeSemanticToken(candidate);
+
+  const exactKey = columns.find((column) => column.key.toLowerCase() === normalized);
+  if (exactKey) return exactKey.key;
+
+  const exactSemanticKey = columns.find(
+    (column) => normalizeSemanticToken(column.key) === semanticCandidate,
+  );
+  if (exactSemanticKey) return exactSemanticKey.key;
+
+  const exactSemanticLabel = columns.find(
+    (column) => normalizeSemanticToken(column.label) === semanticCandidate,
+  );
+  if (exactSemanticLabel) return exactSemanticLabel.key;
+
+  const fuzzyKey = columns.find((column) => {
+    const normalizedKey = column.key.toLowerCase();
+    return normalizedKey.includes(normalized) || normalized.includes(normalizedKey);
+  });
+  if (fuzzyKey) return fuzzyKey.key;
+
+  const fuzzySemanticKey = columns.find((column) => {
+    const semanticKey = normalizeSemanticToken(column.key);
+    return (
+      semanticKey.includes(semanticCandidate) ||
+      semanticCandidate.includes(semanticKey)
+    );
+  });
+  if (fuzzySemanticKey) return fuzzySemanticKey.key;
+
+  const fuzzySemanticLabel = columns.find((column) => {
+    const semanticLabel = normalizeSemanticToken(column.label);
+    return (
+      semanticLabel.includes(semanticCandidate) ||
+      semanticCandidate.includes(semanticLabel)
+    );
+  });
+  if (fuzzySemanticLabel) return fuzzySemanticLabel.key;
+
+  if (normalized === "country") {
+    const region = columns.find((column) =>
+      normalizeSemanticToken(column.key).includes("region"),
+    );
+    if (region) return region.key;
+  }
+
+  return null;
+};
+
+const resolveGroupByColumns = (query: string, columns: QueryColumn[]): string[] => {
+  const candidates = parseGroupByCandidates(query);
+  const resolved: string[] = [];
+  const seen = new Set<string>();
+
+  candidates.forEach((candidate) => {
+    const key = resolveGroupByCandidate(candidate, columns);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    resolved.push(key);
+  });
+
+  return resolved;
+};
+
+const findGroupByColumn = (query: string, columns: QueryColumn[]): string | null => {
+  const resolvedFromCandidates = resolveGroupByColumns(query, columns)[0];
+  if (resolvedFromCandidates) return resolvedFromCandidates;
+
+  const match = query.match(/group(?:ed)?\s+by\s+([a-z0-9_.\s-]+)/i);
+  if (!match?.[1]) return null;
+  return resolveGroupByCandidate(match[1], columns);
 };
 
 const findMetricColumn = (query: string, columns: QueryColumn[]): string | null => {
@@ -290,6 +499,62 @@ const findMetricColumn = (query: string, columns: QueryColumn[]): string | null 
     ),
   );
   return numericCandidate?.key ?? null;
+};
+
+const isDateLikeColumn = (columnKey: string): boolean => {
+  return /date|time|timestamp|renewal|created|updated|month|year|period/i.test(
+    columnKey,
+  );
+};
+
+const parseDateBucketUnit = (
+  query: string,
+): AIQueryPlanDateBucketUnit | null => {
+  if (/\bday\b|\bdaily\b/.test(query)) return "day";
+  if (/\bweek\b|\bweekly\b/.test(query)) return "week";
+  if (/\bmonth\b|\bmonthly\b/.test(query)) return "month";
+  if (/\bquarter\b|\bquarterly\b/.test(query)) return "quarter";
+  if (/\byear\b|\byearly\b|\bannual\b/.test(query)) return "year";
+  return null;
+};
+
+const resolveDateBucketColumn = (
+  query: string,
+  groupByLevels: string[],
+): string | null => {
+  const explicitDateToken = /\b(date|time|renewal|created|updated)\b/.test(query);
+  if (!explicitDateToken && groupByLevels.length === 0) return null;
+
+  for (const groupBy of groupByLevels) {
+    if (isDateLikeColumn(groupBy)) return groupBy;
+  }
+  return null;
+};
+
+const parseTopNPerGroup = (query: string): number | undefined => {
+  const explicit = query.match(
+    /\btop\s+(\d{1,3})\s+(?:within|per|in each)\s+(?:group|bucket|category|country|region|plan)\b/i,
+  );
+  if (explicit?.[1]) {
+    const parsed = Number.parseInt(explicit[1], 10);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.min(parsed, 100);
+  }
+
+  const inverse = query.match(
+    /\b(?:within|per|in each)\s+(?:group|bucket|category|country|region|plan)[^\d]*(\d{1,3})\b/i,
+  );
+  if (inverse?.[1]) {
+    const parsed = Number.parseInt(inverse[1], 10);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.min(parsed, 100);
+  }
+
+  return undefined;
+};
+
+const parseIncludeGrandTotal = (query: string): boolean => {
+  return /\bgrand\s+total\b|\boverall\s+total\b|\binclude\s+total\b|\btotal\s+row\b/i.test(
+    query,
+  );
 };
 
 const findEntityLabelColumn = (columns: QueryColumn[]): string | null => {
@@ -335,6 +600,15 @@ const buildDeterministicRankingResult = (
   rows: QueryRow[],
   columns: QueryColumn[],
 ): AISearchResult | null => {
+  if (
+    /\bgroup(?:ed)?\s+by\b|\b(?:within|per|in each)\s+(?:group|bucket|country|region|plan|category)\b/i.test(
+      query,
+    ) ||
+    /\bpivot\b|\bcross\s*tab\b|\bcrosstab\b/i.test(query)
+  ) {
+    return null;
+  }
+
   const mode = parseRankingMode(query);
   if (!mode) return null;
 
@@ -387,6 +661,15 @@ const buildDeterministicRankingResult = (
       "Ranking was computed directly from numeric table values to ensure deterministic order.",
     insights,
     matchedRowIds: selected.map((entry) => entry.row.__rowId),
+    plan: {
+      version: 1,
+      intent: "rank",
+      sort: {
+        column: metricKey,
+        direction: mode === "top" ? "desc" : "asc",
+      },
+      limit: selected.length,
+    },
     ui: {
       presentation: "table",
       sortBy: metricKey,
@@ -498,9 +781,19 @@ const buildFallbackResult = (
       })
     : [];
 
-  const groupByColumn = findGroupByColumn(lowerQuery, columns);
-  const groupByLevels = parseGroupByCandidates(lowerQuery);
+  const groupByLevels = resolveGroupByColumns(lowerQuery, columns);
+  const groupByColumn = groupByLevels[0] ?? findGroupByColumn(lowerQuery, columns);
   const metricColumn = findMetricColumn(lowerQuery, columns);
+  const dateBucketUnit = parseDateBucketUnit(lowerQuery);
+  const dateBucketColumn =
+    dateBucketUnit && groupByLevels.length > 0
+      ? resolveDateBucketColumn(lowerQuery, groupByLevels)
+      : null;
+  const topNPerGroup = parseTopNPerGroup(lowerQuery);
+  const includeGrandTotal = parseIncludeGrandTotal(lowerQuery);
+  const wantsPivotPresentation = /\bpivot\b|\bcross\s*tab\b|\bcrosstab\b/i.test(
+    lowerQuery,
+  );
   const groupedMetrics = groupByColumn
     ? buildGroupedMetrics(rows, groupByColumn, metricColumn, lowerQuery)
     : [];
@@ -516,6 +809,15 @@ const buildFallbackResult = (
   if (metricColumn) {
     insights.push(`Detected numeric metric candidate: ${metricColumn}.`);
   }
+  if (dateBucketColumn && dateBucketUnit) {
+    insights.push(`Applied ${dateBucketUnit} date bucket on ${dateBucketColumn}.`);
+  }
+  if (typeof topNPerGroup === "number") {
+    insights.push(`Limiting to top ${topNPerGroup} rows per group.`);
+  }
+  if (includeGrandTotal) {
+    insights.push("Including grand total row in grouped metrics.");
+  }
   if (shouldFilterRows) {
     insights.push(`Matched ${matchedRows.length} rows for the current query tokens.`);
   }
@@ -526,17 +828,59 @@ const buildFallbackResult = (
         ? `Analyzed ${rows.length} rows and generated grouped metrics for ${groupByColumn}.`
         : `Analyzed ${rows.length} rows with model ${model}.`,
     explanation:
-      "Fallback analytics was used because a provider response was unavailable. Configure OPENAI_API_KEY, GROQ_API_KEY, GEMINI_API_KEY, or HUGGINGFACE_API_KEY for LLM-generated summaries.",
+      "Deterministic fallback analytics was applied to keep results stable and actionable even when model output is unavailable or incomplete.",
     insights,
     groupedMetrics: groupedMetrics.length > 0 ? groupedMetrics : undefined,
     matchedRowIds: shouldFilterRows
       ? matchedRows.map((row) => row.__rowId)
       : undefined,
+    plan:
+      groupByColumn || shouldFilterRows || metricColumn
+        ? {
+            version: 1,
+            intent: groupByColumn
+              ? "group"
+              : shouldFilterRows
+                ? "filter"
+                : "aggregate",
+            presentation: groupByColumn
+              ? wantsPivotPresentation
+                ? "pivot"
+                : "auto"
+              : "table",
+            groupBy: groupByLevels.length > 0 ? groupByLevels : undefined,
+            dateBuckets:
+              dateBucketColumn && dateBucketUnit
+                ? [
+                    {
+                      column: dateBucketColumn,
+                      unit: dateBucketUnit,
+                    },
+                  ]
+                : undefined,
+            metrics: metricColumn
+              ? [
+                  {
+                    column: metricColumn,
+                    aggregate: "sum",
+                  },
+                ]
+              : undefined,
+            limit:
+              shouldFilterRows && matchedRows.length > 0
+                ? matchedRows.length
+                : undefined,
+            topNPerGroup,
+            includeGrandTotal: includeGrandTotal || undefined,
+          }
+        : undefined,
     ui: groupByColumn
       ? {
-          presentation: "tree-group",
+          presentation: wantsPivotPresentation ? "pivot" : "tree-group",
           groupBy: groupByColumn,
-          groupByLevels,
+          groupByLevels: groupByLevels.length > 0 ? groupByLevels : undefined,
+          topNPerGroup,
+          includeGrandTotal: includeGrandTotal || undefined,
           expandGroups: true,
         }
       : {
@@ -545,6 +889,296 @@ const buildFallbackResult = (
     metadata: {
       provider: "fallback",
       queryTokens: tokens,
+    },
+  };
+};
+
+const detectQueryIntentSignals = (query: string): QueryIntentSignals => {
+  const lowerQuery = query.toLowerCase();
+  return {
+    wantsGrouping:
+      /\bgroup(?:ed)?\s+by\b|\bbreak\s+down\b|\bsegmen(?:t|ted)\b|\bby\s+(country|region|plan|product|owner)\b/i.test(
+        lowerQuery,
+      ),
+    wantsRanking:
+      /\btop\b|\bbottom\b|\bhighest\b|\blowest\b|\brank(?:ing)?\b|\border(?:ed)?\s+by\b/i.test(
+        lowerQuery,
+      ),
+    wantsFiltering:
+      /\bfilter\b|\bwhere\b|\bonly\b|\bwith\b|\bexclude\b|\binclude\b/i.test(
+        lowerQuery,
+      ),
+    wantsMetrics:
+      /\b(sum|total|avg|average|min|max|count|metric|metrics|mrr|revenue|sales|amount|seats)\b/i.test(
+        lowerQuery,
+      ),
+    wantsPivot: /\bpivot\b|\bcross\s*tab\b|\bcrosstab\b/i.test(lowerQuery),
+    wantsExplanation:
+      /\bexplain\b|\binsight\b|\binsights\b|\bsummary\b|\banaly(?:s|z)e\b|\bwhy\b/i.test(
+        lowerQuery,
+      ),
+  };
+};
+
+const hasGroupingCoverage = (result: AISearchResult): boolean => {
+  if (Array.isArray(result.groupedMetrics) && result.groupedMetrics.length > 0) {
+    return true;
+  }
+  if (Array.isArray(result.plan?.groupBy) && result.plan.groupBy.length > 0) {
+    return true;
+  }
+  if (typeof result.ui?.groupBy === "string" && result.ui.groupBy.trim().length > 0) {
+    return true;
+  }
+  if (Array.isArray(result.ui?.groupByLevels) && result.ui.groupByLevels.length > 0) {
+    return true;
+  }
+  return result.ui?.presentation === "tree-group" || result.ui?.presentation === "pivot";
+};
+
+const hasRankingCoverage = (result: AISearchResult): boolean => {
+  if (result.plan?.sort?.column) return true;
+  if (typeof result.ui?.sortBy === "string" && result.ui.sortBy.trim().length > 0) {
+    return true;
+  }
+  return Array.isArray(result.matchedRowIds) && result.matchedRowIds.length > 0;
+};
+
+const hasFilteringCoverage = (result: AISearchResult): boolean => {
+  if (Array.isArray(result.plan?.filters) && result.plan.filters.length > 0) {
+    return true;
+  }
+  return Array.isArray(result.matchedRowIds);
+};
+
+const hasNarrativeCoverage = (result: AISearchResult): boolean => {
+  if (typeof result.summary === "string" && result.summary.trim().length > 0) {
+    return true;
+  }
+  if (typeof result.explanation === "string" && result.explanation.trim().length > 0) {
+    return true;
+  }
+  return Array.isArray(result.insights) && result.insights.length > 0;
+};
+
+const hasMetricCoverage = (result: AISearchResult): boolean => {
+  if (Array.isArray(result.plan?.metrics) && result.plan.metrics.length > 0) {
+    return true;
+  }
+
+  if (!Array.isArray(result.groupedMetrics)) return false;
+  return result.groupedMetrics.some((section) =>
+    section.rows.some(
+      (row) => Array.isArray(row.metrics) && row.metrics.length > 0,
+    ),
+  );
+};
+
+const dedupeInsights = (
+  ...insightGroups: Array<string[] | undefined>
+): string[] | undefined => {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+
+  insightGroups.forEach((group) => {
+    if (!Array.isArray(group)) return;
+    group.forEach((insight) => {
+      const normalized = insight.trim();
+      if (normalized.length === 0) return;
+      const key = normalized.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      merged.push(normalized);
+    });
+  });
+
+  return merged.length > 0 ? merged.slice(0, 10) : undefined;
+};
+
+const normalizeMatchedRowIds = (
+  result: AISearchResult,
+  rows: QueryRow[],
+): {
+  result: AISearchResult;
+  droppedCount: number;
+} => {
+  if (!Array.isArray(result.matchedRowIds)) {
+    return {
+      result,
+      droppedCount: 0,
+    };
+  }
+
+  const validIdSet = new Set(rows.map((row) => String(row.__rowId)));
+  const filtered = result.matchedRowIds.filter((id) => validIdSet.has(String(id)));
+  const droppedCount = result.matchedRowIds.length - filtered.length;
+
+  if (droppedCount === 0) {
+    return {
+      result,
+      droppedCount: 0,
+    };
+  }
+
+  return {
+    result: {
+      ...result,
+      matchedRowIds: filtered.length > 0 ? filtered : undefined,
+    },
+    droppedCount,
+  };
+};
+
+const assessResultQuality = (
+  result: AISearchResult,
+  intentSignals: QueryIntentSignals,
+): ResultQualityAssessment => {
+  let score = 0;
+  const blockers: string[] = [];
+  const notes: string[] = [];
+
+  if (hasNarrativeCoverage(result)) {
+    score += 2;
+  } else {
+    notes.push("missing_narrative");
+  }
+
+  if (result.plan) {
+    score += 2;
+  } else {
+    notes.push("missing_plan");
+  }
+
+  if (result.ui?.presentation) {
+    score += 1;
+  }
+
+  if (intentSignals.wantsGrouping) {
+    if (hasGroupingCoverage(result)) {
+      score += 2;
+    } else {
+      blockers.push("missing_grouping_structure");
+    }
+  }
+
+  if (intentSignals.wantsRanking) {
+    if (hasRankingCoverage(result)) {
+      score += 2;
+    } else {
+      blockers.push("missing_ranking_structure");
+    }
+  }
+
+  if (intentSignals.wantsFiltering) {
+    if (hasFilteringCoverage(result)) {
+      score += 1;
+    } else {
+      blockers.push("missing_filter_structure");
+    }
+  }
+
+  if (intentSignals.wantsMetrics && hasMetricCoverage(result)) {
+    score += 1;
+  } else if (intentSignals.wantsMetrics) {
+    notes.push("missing_metric_structure");
+  }
+
+  if (intentSignals.wantsPivot && result.ui?.presentation === "pivot") {
+    score += 1;
+  }
+
+  if (intentSignals.wantsExplanation && hasNarrativeCoverage(result)) {
+    score += 1;
+  }
+
+  return {
+    score,
+    blockers,
+    notes,
+  };
+};
+
+const mergeProviderWithFallback = (
+  fallback: AISearchResult,
+  aiResult: AISearchResult,
+): AISearchResult => {
+  return {
+    ...fallback,
+    ...aiResult,
+    groupedMetrics: aiResult.groupedMetrics ?? fallback.groupedMetrics,
+    matchedRowIds: aiResult.matchedRowIds ?? fallback.matchedRowIds,
+    metadata: {
+      ...(fallback.metadata ?? {}),
+      ...(aiResult.metadata ?? {}),
+    },
+  };
+};
+
+const resolveResultWithSmartFallback = (params: {
+  query: string;
+  rows: QueryRow[];
+  fallback: AISearchResult;
+  aiResult: AISearchResult | null;
+}): AISearchResult => {
+  const { query, rows, fallback, aiResult } = params;
+  const intentSignals = detectQueryIntentSignals(query);
+
+  if (!aiResult) {
+    return {
+      ...fallback,
+      metadata: {
+        ...(fallback.metadata ?? {}),
+        resolution: "fallback-no-provider-result",
+        intentSignals,
+      },
+    };
+  }
+
+  const { result: normalizedAiResult, droppedCount } = normalizeMatchedRowIds(
+    aiResult,
+    rows,
+  );
+  const merged = mergeProviderWithFallback(fallback, normalizedAiResult);
+  const quality = assessResultQuality(merged, intentSignals);
+
+  if (quality.blockers.length > 0) {
+    const fallbackInsights = dedupeInsights(
+      normalizedAiResult.insights,
+      fallback.insights,
+      quality.blockers.map(
+        (blocker) => `Smart fallback triggered: ${blocker.replace(/_/g, " ")}`,
+      ),
+    );
+
+    return {
+      ...fallback,
+      summary: normalizedAiResult.summary ?? fallback.summary,
+      explanation:
+        "AI output was partially incomplete for this query, so deterministic fallback operations were applied for stable results.",
+      insights: fallbackInsights,
+      metadata: {
+        ...(fallback.metadata ?? {}),
+        ...(normalizedAiResult.metadata ?? {}),
+        resolution: "smart-fallback",
+        qualityScore: quality.score,
+        qualityBlockers: quality.blockers,
+        qualityNotes: quality.notes,
+        droppedMatchedRowIds: droppedCount > 0 ? droppedCount : undefined,
+        intentSignals,
+      },
+    };
+  }
+
+  return {
+    ...merged,
+    metadata: {
+      ...(merged.metadata ?? {}),
+      resolution: "ai-merged",
+      qualityScore: quality.score,
+      qualityBlockers: quality.blockers,
+      qualityNotes: quality.notes,
+      droppedMatchedRowIds: droppedCount > 0 ? droppedCount : undefined,
+      intentSignals,
     },
   };
 };
@@ -569,6 +1203,7 @@ const applyDeterministicPostProcessing = (
     explanation: deterministicRanking.explanation ?? result.explanation,
     insights: deterministicRanking.insights ?? result.insights,
     matchedRowIds: deterministicRanking.matchedRowIds ?? result.matchedRowIds,
+    plan: deterministicRanking.plan ?? result.plan,
     ui: {
       ...(result.ui ?? {}),
       ...(deterministicRanking.ui ?? {}),
@@ -755,7 +1390,23 @@ const sanitizeGroupedMetrics = (value: unknown): AISearchGroupedSection[] | unde
   return sections.length > 0 ? sections : undefined;
 };
 
-const sanitizeAISearchResult = (value: unknown): AISearchResult | null => {
+const sanitizeAIQueryPlan = (
+  value: unknown,
+  columns: QueryColumn[],
+): AIQueryPlan | undefined => {
+  const validation = validateAIQueryPlan(value, {
+    columns: columns.map((column) => ({
+      key: column.key,
+      label: column.label,
+    })),
+  });
+  return validation.plan ?? undefined;
+};
+
+const sanitizeAISearchResult = (
+  value: unknown,
+  columns: QueryColumn[],
+): AISearchResult | null => {
   if (!isRecord(value)) return null;
 
   const matchedRowIds = Array.isArray(value.matchedRowIds)
@@ -774,11 +1425,14 @@ const sanitizeAISearchResult = (value: unknown): AISearchResult | null => {
       : undefined,
     groupedMetrics: sanitizeGroupedMetrics(value.groupedMetrics),
     matchedRowIds,
+    plan: sanitizeAIQueryPlan(value.plan, columns),
     ui:
       isRecord(value.ui)
         ? {
             presentation:
-              value.ui.presentation === "tree-group" || value.ui.presentation === "table"
+              value.ui.presentation === "tree-group" ||
+              value.ui.presentation === "pivot" ||
+              value.ui.presentation === "table"
                 ? value.ui.presentation
                 : undefined,
             groupBy:
@@ -801,6 +1455,16 @@ const sanitizeAISearchResult = (value: unknown): AISearchResult | null => {
               value.ui.limit > 0
                 ? Math.floor(value.ui.limit)
                 : undefined,
+            topNPerGroup:
+              typeof value.ui.topNPerGroup === "number" &&
+              Number.isFinite(value.ui.topNPerGroup) &&
+              value.ui.topNPerGroup > 0
+                ? Math.floor(value.ui.topNPerGroup)
+                : undefined,
+            includeGrandTotal:
+              typeof value.ui.includeGrandTotal === "boolean"
+                ? value.ui.includeGrandTotal
+                : undefined,
             expandGroups:
               typeof value.ui.expandGroups === "boolean"
                 ? value.ui.expandGroups
@@ -815,33 +1479,36 @@ const sanitizeAISearchResult = (value: unknown): AISearchResult | null => {
   };
 };
 
-const parseProviderResult = (text: string | null): AISearchResult | null => {
+const parseProviderResult = (
+  text: string | null,
+  columns: QueryColumn[],
+): AISearchResult | null => {
   if (!text) return null;
   const parsed = parseJsonFromText(text);
   if (!parsed) return null;
-  return sanitizeAISearchResult(parsed);
+  return sanitizeAISearchResult(parsed, columns);
 };
 
 const buildProviderUserPayload = (input: ProviderInput): string => {
   const sampledRows = input.rows.slice(0, MAX_ROWS_FOR_MODEL);
-  return JSON.stringify({
+  const payload: Record<string, unknown> = {
     query: input.query,
     columns: input.columns,
     rows: sampledRows,
-  });
+  };
+  if (isRecord(input.metadata)) {
+    payload.metadata = input.metadata;
+  }
+  return JSON.stringify(payload);
 };
 
 const runOpenAI = async (input: ProviderInput): Promise<AISearchResult | null> => {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return null;
 
-  const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
+  const payload = await postJsonWithTimeout(
+    "https://api.openai.com/v1/responses",
+    {
       model: input.model,
       input: [
         {
@@ -890,32 +1557,37 @@ const runOpenAI = async (input: ProviderInput): Promise<AISearchResult | null> =
                   additionalProperties: true,
                 },
               },
+              plan: {
+                type: "object",
+                additionalProperties: true,
+              },
+              ui: {
+                type: "object",
+                additionalProperties: true,
+              },
             },
             required: [],
           },
         },
       },
-    }),
-  });
+    },
+    {
+      Authorization: `Bearer ${apiKey}`,
+    },
+  );
+  if (!payload) return null;
 
-  if (!response.ok) return null;
-
-  const payload = (await response.json()) as unknown;
   const outputText = extractOutputText(payload);
-  return parseProviderResult(outputText);
+  return parseProviderResult(outputText, input.columns);
 };
 
 const runGroq = async (input: ProviderInput): Promise<AISearchResult | null> => {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) return null;
 
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
+  const payload = await postJsonWithTimeout(
+    "https://api.groq.com/openai/v1/chat/completions",
+    {
       model: input.model,
       temperature: 0.1,
       response_format: { type: "json_object" },
@@ -929,14 +1601,15 @@ const runGroq = async (input: ProviderInput): Promise<AISearchResult | null> => 
           content: buildProviderUserPayload(input),
         },
       ],
-    }),
-  });
+    },
+    {
+      Authorization: `Bearer ${apiKey}`,
+    },
+  );
+  if (!payload) return null;
 
-  if (!response.ok) return null;
-
-  const payload = (await response.json()) as unknown;
   const outputText = extractChatCompletionText(payload);
-  return parseProviderResult(outputText);
+  return parseProviderResult(outputText, input.columns);
 };
 
 const runGemini = async (input: ProviderInput): Promise<AISearchResult | null> => {
@@ -947,12 +1620,9 @@ const runGemini = async (input: ProviderInput): Promise<AISearchResult | null> =
     input.model,
   )}:generateContent?key=${apiKey}`;
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
+  const payload = await postJsonWithTimeout(
+    endpoint,
+    {
       contents: [
         {
           role: "user",
@@ -967,27 +1637,22 @@ const runGemini = async (input: ProviderInput): Promise<AISearchResult | null> =
         temperature: 0.1,
         responseMimeType: "application/json",
       },
-    }),
-  });
+    },
+    {},
+  );
+  if (!payload) return null;
 
-  if (!response.ok) return null;
-
-  const payload = (await response.json()) as unknown;
   const outputText = extractGeminiText(payload);
-  return parseProviderResult(outputText);
+  return parseProviderResult(outputText, input.columns);
 };
 
 const runHuggingFace = async (input: ProviderInput): Promise<AISearchResult | null> => {
   const apiKey = process.env.HUGGINGFACE_API_KEY;
   if (!apiKey) return null;
 
-  const response = await fetch("https://router.huggingface.co/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
+  const payload = await postJsonWithTimeout(
+    "https://router.huggingface.co/v1/chat/completions",
+    {
       model: input.model,
       temperature: 0.1,
       response_format: { type: "json_object" },
@@ -1001,14 +1666,15 @@ const runHuggingFace = async (input: ProviderInput): Promise<AISearchResult | nu
           content: buildProviderUserPayload(input),
         },
       ],
-    }),
-  });
+    },
+    {
+      Authorization: `Bearer ${apiKey}`,
+    },
+  );
+  if (!payload) return null;
 
-  if (!response.ok) return null;
-
-  const payload = (await response.json()) as unknown;
   const outputText = extractChatCompletionText(payload);
-  return parseProviderResult(outputText);
+  return parseProviderResult(outputText, input.columns);
 };
 
 const runProvider = async (
@@ -1031,13 +1697,20 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse<AISearchResult | { error: string }>,
 ) {
+  res.setHeader("Cache-Control", "no-store");
+
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed" });
   }
 
+  if (!enforceApiRateLimit(req, res)) {
+    return;
+  }
+
   const body = req.body as SearchRequestBody;
-  const query = typeof body.query === "string" ? body.query.trim() : "";
+  const rawQuery = typeof body.query === "string" ? body.query.trim() : "";
+  const query = rawQuery.slice(0, MAX_QUERY_LENGTH);
   const rawModel =
     typeof body.model === "string" && body.model.trim().length > 0
       ? body.model
@@ -1049,73 +1722,74 @@ export default async function handler(
 
   const rows = normalizeRows(body.rows);
   const columns = normalizeColumns(body.columns);
+  const clientMetadata = isRecord(body.metadata) ? body.metadata : undefined;
 
-  if (rows.length === 0) {
-    return res.status(400).json({ error: "Rows are required" });
+  if (rows.length === 0 && columns.length === 0) {
+    return res.status(400).json({ error: "Rows or columns are required" });
   }
 
   const providerSelection = resolveProviderSelection(rawModel);
   const resolvedModelLabel = `${providerSelection.provider}/${providerSelection.model}`;
 
   const fallback = buildFallbackResult(query, resolvedModelLabel, rows, columns);
+  let aiResult: AISearchResult | null = null;
+  let providerError: string | null = null;
 
   try {
-    const aiResult = await runProvider(providerSelection, {
+    aiResult = await runProvider(providerSelection, {
       query,
       model: providerSelection.model,
       rows,
       columns,
+      metadata: clientMetadata,
     });
-
-    const merged: AISearchResult = aiResult
-      ? {
-          ...fallback,
-          ...aiResult,
-          groupedMetrics: aiResult.groupedMetrics ?? fallback.groupedMetrics,
-          matchedRowIds: aiResult.matchedRowIds ?? fallback.matchedRowIds,
-          metadata: {
-            ...(fallback.metadata ?? {}),
-            ...(aiResult.metadata ?? {}),
-            provider: providerSelection.provider,
-            model: providerSelection.model,
-            requestedModel: providerSelection.rawModel,
-          },
-        }
-      : {
-          ...fallback,
-          metadata: {
-            ...(fallback.metadata ?? {}),
-            provider: "fallback",
-            requestedProvider: providerSelection.provider,
-            model: providerSelection.model,
-            requestedModel: providerSelection.rawModel,
-          },
-        };
-
-    const finalized = applyDeterministicPostProcessing(
-      query,
-      rows,
-      columns,
-      merged,
-    );
-    return res.status(200).json(finalized);
+    if (!aiResult) {
+      providerError = "provider-empty-result";
+    }
   } catch {
-    const fallbackWithMetadata: AISearchResult = {
-      ...fallback,
-      metadata: {
-        ...(fallback.metadata ?? {}),
-        provider: "fallback",
-        requestedProvider: providerSelection.provider,
-        model: providerSelection.model,
-        requestedModel: providerSelection.rawModel,
-      },
-    };
-    const finalized = applyDeterministicPostProcessing(
-      query,
-      rows,
-      columns,
-      fallbackWithMetadata,
-    );
-    return res.status(200).json(finalized);
+    providerError = "provider-exception";
   }
+
+  const resolved = resolveResultWithSmartFallback({
+    query,
+    rows,
+    fallback,
+    aiResult,
+  });
+
+  const withMetadata: AISearchResult = {
+    ...resolved,
+    metadata: {
+      ...(resolved.metadata ?? {}),
+      provider:
+        typeof resolved.metadata?.provider === "string"
+          ? resolved.metadata.provider
+          : aiResult
+            ? providerSelection.provider
+            : "fallback",
+      requestedProvider: providerSelection.provider,
+      model: providerSelection.model,
+      requestedModel: providerSelection.rawModel,
+      providerError: providerError ?? undefined,
+      queryWasTrimmed: query.length < rawQuery.length || undefined,
+      clientMetadata,
+      generatedAt: new Date().toISOString(),
+    },
+  };
+
+  const finalized = applyDeterministicPostProcessing(
+    query,
+    rows,
+    columns,
+    withMetadata,
+  );
+  return res.status(200).json(finalized);
 }
+
+export const config = {
+  api: {
+    bodyParser: {
+      sizeLimit: "1mb",
+    },
+  },
+};

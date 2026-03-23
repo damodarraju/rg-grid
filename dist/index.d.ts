@@ -85,6 +85,16 @@ type LegacyGridPlugin<T> = {
 };
 type GridPlugin<T> = FeaturePlugin<T> | LegacyGridPlugin<T>;
 
+type ColumnFilters = Record<string, string[]>;
+type GlobalFilterMatcher<T> = (row: T, query: string) => boolean;
+type FilteringPluginOptions<T> = {
+    columnFilters: ColumnFilters;
+    globalFilter?: string;
+    getValue?: (row: T, columnKey: string) => unknown;
+    globalFilterMatcher?: GlobalFilterMatcher<T>;
+};
+declare const useFilteringFeaturePlugin: <T>({ columnFilters, globalFilter, getValue, globalFilterMatcher, }: FilteringPluginOptions<T>) => FeaturePlugin<T>;
+
 type TreeRowId = string | number;
 type TreeConfig<T> = {
     getId?: (row: T) => TreeRowId;
@@ -221,14 +231,54 @@ type AISearchGroupedSection = {
     rows: AISearchGroupedRow[];
 };
 type AISearchUiHints = {
-    presentation?: "table" | "tree-group";
+    presentation?: "table" | "tree-group" | "pivot";
     groupBy?: string;
     groupByLevels?: string[];
     sortBy?: string;
     sortDirection?: "asc" | "desc";
     limit?: number;
+    topNPerGroup?: number;
+    includeGrandTotal?: boolean;
     expandGroups?: boolean;
     showGroupedMetricsPanel?: boolean;
+};
+type AIQueryPlanIntent = "explore" | "filter" | "group" | "rank" | "aggregate";
+type AIQueryPlanFilterOperator = "eq" | "neq" | "contains" | "startsWith" | "endsWith" | "gt" | "gte" | "lt" | "lte" | "in";
+type AIQueryPlanFilter = {
+    column: string;
+    operator: AIQueryPlanFilterOperator;
+    value: unknown;
+};
+type AIQueryPlanMetricAggregate = "sum" | "avg" | "min" | "max" | "count";
+type AIQueryPlanMetricFormat = "auto" | "number" | "currency" | "percent" | "string";
+type AIQueryPlanMetric = {
+    column: string;
+    aggregate: AIQueryPlanMetricAggregate;
+    label?: string;
+    format?: AIQueryPlanMetricFormat;
+};
+type AIQueryPlanDateBucketUnit = "day" | "week" | "month" | "quarter" | "year";
+type AIQueryPlanDateBucket = {
+    column: string;
+    unit: AIQueryPlanDateBucketUnit;
+    label?: string;
+};
+type AIQueryPlanSort = {
+    column: string;
+    direction?: "asc" | "desc";
+};
+type AIQueryPlan = {
+    version?: number;
+    intent?: AIQueryPlanIntent;
+    presentation?: "auto" | "table" | "tree-group" | "pivot";
+    groupBy?: string[];
+    filters?: AIQueryPlanFilter[];
+    metrics?: AIQueryPlanMetric[];
+    dateBuckets?: AIQueryPlanDateBucket[];
+    sort?: AIQueryPlanSort;
+    limit?: number;
+    topNPerGroup?: number;
+    includeGrandTotal?: boolean;
 };
 type AISearchResult = {
     summary?: string;
@@ -236,6 +286,7 @@ type AISearchResult = {
     insights?: string[];
     groupedMetrics?: AISearchGroupedSection[];
     matchedRowIds?: Array<string | number>;
+    plan?: AIQueryPlan;
     ui?: AISearchUiHints;
     metadata?: Record<string, unknown>;
 };
@@ -246,8 +297,25 @@ type AISearchRequest<T> = {
     columns: Column<T>[];
     getRowId: (row: T, index: number) => string | number;
     getValue: (row: T, columnKey: string) => unknown;
+    metadata?: Record<string, unknown>;
 };
 type AISearchExecutor<T> = (request: AISearchRequest<T>) => Promise<AISearchResult> | AISearchResult;
+type AISearchPlanValidatorContext = {
+    columns: Array<{
+        key: string;
+        label: string;
+    }>;
+};
+type AISearchPlanValidationResult = {
+    plan: AIQueryPlan | null;
+    errors: string[];
+};
+type AISearchPlanValidator = (plan: unknown, context: AISearchPlanValidatorContext) => AISearchPlanValidationResult;
+type AISearchPlanExecutionContext<T> = {
+    request: AISearchRequest<T>;
+    baseResult: AISearchResult;
+};
+type AISearchPlanExecutor<T> = (plan: AIQueryPlan, context: AISearchPlanExecutionContext<T>) => AISearchResult;
 type StandardSearchMatcherContext<T> = {
     columns: Column<T>[];
     getValue: (row: T, columnKey: string) => unknown;
@@ -266,6 +334,12 @@ type AISearchConfig<T> = {
     models?: AISearchModelOption[];
     defaultModel?: string;
     executor?: AISearchExecutor<T>;
+    requestMode?: "full-data" | "plan-only";
+    maxContextRows?: number;
+    enablePlanExecution?: boolean;
+    planValidator?: AISearchPlanValidator;
+    planExecutor?: AISearchPlanExecutor<T>;
+    onPlanValidationError?: (errors: string[], request: AISearchRequest<T>) => void;
     placeholder?: string;
     placeholderPrompts?: string[];
     placeholderIntervalMs?: number;
@@ -323,6 +397,30 @@ type RGGridHandle = {
     clearAuditLogs?: () => void;
     getPlugin?: (name: string) => Record<string, unknown> | undefined;
 };
+type RemoteDataSort = {
+    key: string;
+    direction: "asc" | "desc";
+};
+type RemoteDataRequest = {
+    page: number;
+    pageSize: number | "all";
+    sort?: RemoteDataSort;
+    filters: ColumnFilters;
+    globalFilter?: string;
+    searchMode: SearchMode;
+    aiQuery?: string;
+    aiPlan?: AIQueryPlan;
+};
+type RemoteDataResult<T> = {
+    rows: T[];
+    totalRows: number;
+    metadata?: Record<string, unknown>;
+};
+type RemoteDataSource<T> = {
+    fetchRows: (request: RemoteDataRequest, context: {
+        signal: AbortSignal;
+    }) => Promise<RemoteDataResult<T>>;
+};
 type AdvancedTableProps<T> = {
     data: T[];
     columns: Column<T>[];
@@ -348,6 +446,7 @@ type AdvancedTableProps<T> = {
     search?: SearchConfig<T>;
     searchRightSideElement?: ReactElement;
     loading?: boolean;
+    remoteDataSource?: RemoteDataSource<T>;
     handleRowClicked?: (row: T, index: number, router: unknown) => void;
     storageKey?: string;
     /** Show or hide the built-in light/dark mode toggle. Defaults to true.
@@ -427,16 +526,6 @@ type TreeFeaturePluginOptions<T> = {
 };
 declare const useTreeFeaturePlugin: <T>({ tree, }: TreeFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
-type ColumnFilters = Record<string, string[]>;
-type GlobalFilterMatcher<T> = (row: T, query: string) => boolean;
-type FilteringPluginOptions<T> = {
-    columnFilters: ColumnFilters;
-    globalFilter?: string;
-    getValue?: (row: T, columnKey: string) => unknown;
-    globalFilterMatcher?: GlobalFilterMatcher<T>;
-};
-declare const useFilteringFeaturePlugin: <T>({ columnFilters, globalFilter, getValue, globalFilterMatcher, }: FilteringPluginOptions<T>) => FeaturePlugin<T>;
-
 type SortDirection = "asc" | "desc";
 type SortConfig = {
     key: string;
@@ -470,7 +559,12 @@ type UseAISearchControllerOptions<T> = {
     model: string;
     rows: T[];
     columns: Column<T>[];
+    requestMetadata?: Record<string, unknown>;
     executor?: AISearchExecutor<T>;
+    enablePlanExecution?: boolean;
+    planValidator?: AISearchPlanValidator;
+    planExecutor?: AISearchPlanExecutor<T>;
+    onPlanValidationError?: (errors: string[], request: AISearchRequest<T>) => void;
     getRowId: (row: T, index: number) => string | number;
     getValue: (row: T, columnKey: string) => unknown;
     emptyQueryMessage?: string;
@@ -487,7 +581,10 @@ type AISearchController<T> = {
     reset: () => void;
     setResult: (result: AISearchResult | null) => void;
 };
-declare const useAISearchController: <T>({ enabled, query, model, rows, columns, executor, getRowId, getValue, emptyQueryMessage, onResult, onError, }: UseAISearchControllerOptions<T>) => AISearchController<T>;
+declare const useAISearchController: <T>({ enabled, query, model, rows, columns, requestMetadata, executor, enablePlanExecution, planValidator, planExecutor, onPlanValidationError, getRowId, getValue, emptyQueryMessage, onResult, onError, }: UseAISearchControllerOptions<T>) => AISearchController<T>;
+
+declare const validateAIQueryPlan: (plan: unknown, context: AISearchPlanValidatorContext) => AISearchPlanValidationResult;
+declare const executeAIQueryPlan: <T>(plan: AIQueryPlan, context: AISearchPlanExecutionContext<T>) => AISearchResult;
 
 type RulesFeaturePluginOptions<T> = {
     data: T[];
@@ -511,4 +608,4 @@ type WorkflowFeaturePluginOptions<T> = {
 };
 declare const useWorkflowFeaturePlugin: <T>({ workflow, onStateChange, getValue, }: WorkflowFeaturePluginOptions<T>) => FeaturePlugin<T>;
 
-export { type AISearchConfig, type AISearchExecutor, type AISearchFeaturePluginApi, type AISearchGroupedMetric, type AISearchGroupedMetricValue, type AISearchGroupedRow, type AISearchGroupedSection, type AISearchModelOption, type AISearchRequest, type AISearchResult, type AISearchState, type AISearchStatus, type AISearchUiHints, AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GridApi, type GridContext, type GridPlugin, type GridPluginHooks, type GridRulesState, type LegacyGridPlugin, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type SearchConfig, type SearchMode, type StandardSearchMatcher, type StandardSearchMatcherContext, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, sortFeaturePlugins, useAISearchController, useAISearchFeaturePlugin, useAISearchFeaturePlugin as useAISearchPlugin, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin };
+export { type AIQueryPlan, type AIQueryPlanDateBucket, type AIQueryPlanDateBucketUnit, type AIQueryPlanFilter, type AIQueryPlanFilterOperator, type AIQueryPlanIntent, type AIQueryPlanMetric, type AIQueryPlanMetricAggregate, type AIQueryPlanMetricFormat, type AIQueryPlanSort, type AISearchConfig, type AISearchExecutor, type AISearchFeaturePluginApi, type AISearchGroupedMetric, type AISearchGroupedMetricValue, type AISearchGroupedRow, type AISearchGroupedSection, type AISearchModelOption, type AISearchPlanExecutionContext, type AISearchPlanExecutor, type AISearchPlanValidationResult, type AISearchPlanValidator, type AISearchPlanValidatorContext, type AISearchRequest, type AISearchResult, type AISearchState, type AISearchStatus, type AISearchUiHints, AdvancedTable, type AdvancedTableProps, type AuditConfig, type AuditLog, type AuditTrailApi, type CellRenderContext, type CellRenderResult, type CellRuleMeta, type Column, type CoreRow, DarkLightModeSwitch, type DarkLightModeSwitchProps, type DataChangeContext, FEATURE_PLUGIN_PRIORITY, type FeaturePlugin, type GridApi, type GridContext, type GridPlugin, type GridPluginHooks, type GridRulesState, type LegacyGridPlugin, AdvancedTable as RGGrid, type RGGridHandle, type AdvancedTableProps as RGGridProps, type RemoteDataRequest, type RemoteDataResult, type RemoteDataSort, type RemoteDataSource, type Rule, type RuleAction, type RuleCondition, type RuleContext, type RuleMatch, type SearchConfig, type SearchMode, type StandardSearchMatcher, type StandardSearchMatcherContext, type TreeConfig, type TreeMeta, type TreeNode, type TreePluginApi, type TreeRowMeta, type ViewRow, type WorkflowApi, type WorkflowConfig, executeAIQueryPlan, sortFeaturePlugins, useAISearchController, useAISearchFeaturePlugin, useAISearchFeaturePlugin as useAISearchPlugin, useAuditFeaturePlugin as useAuditPlugin, useAuditTrail, useFeaturePipeline, useFilteringFeaturePlugin, useGridRules, usePaginationFeaturePlugin, useRowReorderFeaturePlugin, useRulesFeaturePlugin as useRulesPlugin, useSortingFeaturePlugin, useTreeFeaturePlugin, useTreeModel, useTreeFeaturePlugin as useTreePlugin, useWorkflow, useWorkflowFeaturePlugin as useWorkflowPlugin, validateAIQueryPlan };

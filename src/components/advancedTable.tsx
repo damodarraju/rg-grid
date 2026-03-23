@@ -63,9 +63,12 @@ import { useWorkflowPlugin } from "../plugins/workflowPlugin";
 import { useAISearchFeaturePlugin } from "../features/ai/useAISearchFeaturePlugin";
 import { useAISearchController } from "../features/ai/useAISearchController";
 import type {
+  AIQueryPlan,
+  AIQueryPlanDateBucketUnit,
   AISearchFeaturePluginApi,
   AISearchGroupedMetric,
   AISearchModelOption,
+  AISearchResult,
   SearchConfig,
   SearchMode,
 } from "../features/ai/types";
@@ -88,6 +91,35 @@ export type RGGridHandle = {
   getAuditLogs?: () => AuditLog[];
   clearAuditLogs?: () => void;
   getPlugin?: (name: string) => Record<string, unknown> | undefined;
+};
+
+export type RemoteDataSort = {
+  key: string;
+  direction: "asc" | "desc";
+};
+
+export type RemoteDataRequest = {
+  page: number;
+  pageSize: number | "all";
+  sort?: RemoteDataSort;
+  filters: ColumnFilters;
+  globalFilter?: string;
+  searchMode: SearchMode;
+  aiQuery?: string;
+  aiPlan?: AIQueryPlan;
+};
+
+export type RemoteDataResult<T> = {
+  rows: T[];
+  totalRows: number;
+  metadata?: Record<string, unknown>;
+};
+
+export type RemoteDataSource<T> = {
+  fetchRows: (
+    request: RemoteDataRequest,
+    context: { signal: AbortSignal },
+  ) => Promise<RemoteDataResult<T>>;
 };
 
 export type AdvancedTableProps<T> = {
@@ -115,6 +147,7 @@ export type AdvancedTableProps<T> = {
   search?: SearchConfig<T>;
   searchRightSideElement?: ReactElement;
   loading?: boolean;
+  remoteDataSource?: RemoteDataSource<T>;
   handleRowClicked?: (row: T, index: number, router: unknown) => void;
   storageKey?: string; // Optional custom storage key for rows per page
   /** Show or hide the built-in light/dark mode toggle. Defaults to true.
@@ -290,6 +323,22 @@ const DEFAULT_AI_PLACEHOLDER_PROMPTS = [
   "Find churn risks and summarize why",
   "Show top 5 accounts by MRR with insights",
 ];
+const GROUP_BY_PARSE_NOISE_TOKENS = new Set([
+  "data",
+  "dataset",
+  "row",
+  "rows",
+  "record",
+  "records",
+  "metric",
+  "metrics",
+  "insight",
+  "insights",
+  "result",
+  "results",
+]);
+const GROUP_BY_TRAILING_CLAUSE_REGEX =
+  /\b(?:with|show|display|including|where|having|sorted|order(?:ed)?\s+by|top|bottom|limit|metrics?|insights?)\b.*$/i;
 
 const AI_TREE_ROW_ID_KEY = "__rgAiTreeRowId";
 const AI_TREE_PARENT_ID_KEY = "__rgAiTreeParentId";
@@ -297,6 +346,51 @@ const AI_TREE_ROW_KIND_KEY = "__rgAiTreeRowKind";
 
 const isRecordValue = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
+
+const toDateValue = (value: unknown): Date | null => {
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value : null;
+  }
+  if (typeof value === "string" || typeof value === "number") {
+    const next = new Date(value);
+    return Number.isFinite(next.getTime()) ? next : null;
+  }
+  return null;
+};
+
+const formatDateBucketValue = (
+  value: unknown,
+  unit: AIQueryPlanDateBucketUnit,
+): string | null => {
+  const date = toDateValue(value);
+  if (!date) return null;
+
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth() + 1;
+  const day = date.getUTCDate();
+
+  if (unit === "day") {
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+  if (unit === "month") {
+    return `${year}-${String(month).padStart(2, "0")}`;
+  }
+  if (unit === "quarter") {
+    const quarter = Math.floor((month - 1) / 3) + 1;
+    return `${year}-Q${quarter}`;
+  }
+  if (unit === "year") {
+    return String(year);
+  }
+
+  const reference = new Date(Date.UTC(year, date.getUTCMonth(), day));
+  reference.setUTCDate(reference.getUTCDate() + 4 - (reference.getUTCDay() || 7));
+  const yearStart = new Date(Date.UTC(reference.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(
+    ((reference.getTime() - yearStart.getTime()) / 86400000 + 1) / 7,
+  );
+  return `${reference.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+};
 
 const toNumericValue = (value: unknown): number | null => {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -332,6 +426,14 @@ const isLikelyIdentifierColumn = (
   );
 };
 
+const normalizeSemanticToken = (value: string): string => {
+  return value
+    .toLowerCase()
+    .replace(/[_./-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+};
+
 const parseGroupByCandidates = (query: string): string[] => {
   const match = query.match(/group(?:ed)?\s+by\s+(.+)/i);
   if (!match?.[1]) return [];
@@ -347,16 +449,17 @@ const parseGroupByCandidates = (query: string): string[] => {
     .map((token) =>
       token
         .replace(/^group(?:ed)?\s+by\s+/i, "")
+        .replace(GROUP_BY_TRAILING_CLAUSE_REGEX, "")
+        .replace(/^[\s:]+/, "")
+        .replace(/[^\w.\s-]/g, " ")
+        .replace(/\s+/g, " ")
         .trim()
         .toLowerCase(),
     )
     .filter(
       (token) =>
         token.length > 0 &&
-        token !== "data" &&
-        token !== "dataset" &&
-        token !== "rows" &&
-        token !== "records",
+        !GROUP_BY_PARSE_NOISE_TOKENS.has(token),
     );
 };
 
@@ -368,18 +471,48 @@ const resolveAiGroupByColumns = <T,>(
 ): string[] => {
   const orderedKeys = columns.map((column) => String(column.key));
   const normalizedKeys = orderedKeys.map((key) => key.toLowerCase());
+  const semanticKeys = orderedKeys.map((key) => normalizeSemanticToken(key));
+  const semanticLabels = columns.map((column) =>
+    normalizeSemanticToken(column.label),
+  );
 
   const tryResolve = (candidate: string | undefined): string | null => {
     if (!candidate || candidate.trim().length === 0) return null;
     const normalized = candidate.trim().toLowerCase();
+    const semanticCandidate = normalizeSemanticToken(candidate);
 
     const exactIndex = normalizedKeys.findIndex((key) => key === normalized);
     if (exactIndex !== -1) return orderedKeys[exactIndex];
+
+    const exactSemanticKeyIndex = semanticKeys.findIndex(
+      (key) => key === semanticCandidate,
+    );
+    if (exactSemanticKeyIndex !== -1) return orderedKeys[exactSemanticKeyIndex];
+
+    const exactSemanticLabelIndex = semanticLabels.findIndex(
+      (label) => label === semanticCandidate,
+    );
+    if (exactSemanticLabelIndex !== -1) {
+      return orderedKeys[exactSemanticLabelIndex];
+    }
 
     const fuzzyIndex = normalizedKeys.findIndex(
       (key) => key.includes(normalized) || normalized.includes(key),
     );
     if (fuzzyIndex !== -1) return orderedKeys[fuzzyIndex];
+
+    const fuzzySemanticKeyIndex = semanticKeys.findIndex(
+      (key) => key.includes(semanticCandidate) || semanticCandidate.includes(key),
+    );
+    if (fuzzySemanticKeyIndex !== -1) return orderedKeys[fuzzySemanticKeyIndex];
+
+    const fuzzySemanticLabelIndex = semanticLabels.findIndex(
+      (label) =>
+        label.includes(semanticCandidate) || semanticCandidate.includes(label),
+    );
+    if (fuzzySemanticLabelIndex !== -1) {
+      return orderedKeys[fuzzySemanticLabelIndex];
+    }
 
     if (normalized === "country") {
       const regionIndex = normalizedKeys.findIndex((key) =>
@@ -436,6 +569,53 @@ const formatAIMetricValue = (metric: AISearchGroupedMetric): string => {
   }).format(metric.value);
 };
 
+const formatAIQueryPlanSummary = (plan: AIQueryPlan): string => {
+  const steps: string[] = [];
+
+  if (Array.isArray(plan.filters) && plan.filters.length > 0) {
+    steps.push(`Filter(${plan.filters.length})`);
+  }
+  if (Array.isArray(plan.groupBy) && plan.groupBy.length > 0) {
+    steps.push(`Group(${plan.groupBy.join(" -> ")})`);
+  }
+  if (plan.presentation) {
+    steps.push(`View(${plan.presentation})`);
+  }
+  if (Array.isArray(plan.metrics) && plan.metrics.length > 0) {
+    steps.push(`Metrics(${plan.metrics.length})`);
+  }
+  if (Array.isArray(plan.dateBuckets) && plan.dateBuckets.length > 0) {
+    steps.push(`DateBuckets(${plan.dateBuckets.length})`);
+  }
+  if (typeof plan.topNPerGroup === "number" && plan.topNPerGroup > 0) {
+    steps.push(`TopN/Group(${plan.topNPerGroup})`);
+  }
+  if (plan.includeGrandTotal) {
+    steps.push("GrandTotal");
+  }
+  if (plan.sort?.column) {
+    steps.push(`Sort(${plan.sort.column} ${plan.sort.direction ?? "desc"})`);
+  }
+  if (typeof plan.limit === "number" && plan.limit > 0) {
+    steps.push(`Limit(${plan.limit})`);
+  }
+
+  return steps.length > 0 ? steps.join(" > ") : "No operations";
+};
+
+const toErrorMessage = (error: unknown): string => {
+  if (typeof error === "string" && error.trim().length > 0) {
+    return error;
+  }
+  if (error && typeof error === "object" && "message" in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim().length > 0) {
+      return message;
+    }
+  }
+  return "Unable to load rows from remote data source.";
+};
+
 function AdvancedTableInner<T extends Record<string, unknown>>(
   props: AdvancedTableProps<T>,
   ref: React.Ref<RGGridHandle>,
@@ -465,6 +645,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     search,
     searchRightSideElement,
     loading = false,
+    remoteDataSource,
     handleRowClicked,
     storageKey = DEFAULT_STORAGE_KEY,
     showThemeSwitch = true,
@@ -516,8 +697,17 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   const [isRouterReady, setIsRouterReady] = useState(false);
   const safeColumns = Array.isArray(columns) ? columns : [];
   const safeData = Array.isArray(data) ? data : [];
+  const isRemoteDataMode = typeof remoteDataSource?.fetchRows === "function";
   const [tableData, setTableData] = useState<T[]>(safeData);
   const tableDataRef = useRef<T[]>(safeData);
+  const [remoteTotalRows, setRemoteTotalRows] = useState<number | null>(null);
+  const [remoteMetadata, setRemoteMetadata] = useState<Record<string, unknown> | null>(
+    null,
+  );
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const remoteRequestSequenceRef = useRef(0);
+  const effectiveLoading = loading || remoteLoading;
   const resolvedMaxBodyHeight =
     typeof maxBodyHeight === "number"
       ? `${maxBodyHeight}px`
@@ -543,6 +733,10 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   const [currentPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState<number | "all">(
     defaultPageSize,
+  );
+  const remoteRowsPerPageOptions = useMemo<(number | "all")[]>(
+    () => (isRemoteDataMode ? [10, 25, 50, 100, 200] : [10, 50, 100, 200, 500, "all"]),
+    [isRemoteDataMode],
   );
   const [searchMode, setSearchMode] = useState<SearchMode>(defaultSearchMode);
   const [standardSearchTerm, setStandardSearchTerm] = useState("");
@@ -631,8 +825,22 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   const storedRowsPerPageRef = useRef<number | "all">(defaultPageSize);
 
   useEffect(() => {
+    if (isRemoteDataMode) return;
     setTableData(safeData);
-  }, [safeData]);
+  }, [isRemoteDataMode, safeData]);
+  useEffect(() => {
+    if (!isRemoteDataMode) return;
+    if (rowsPerPage !== "all") return;
+    const fallbackPageSize =
+      typeof defaultPageSize === "number" &&
+      Number.isFinite(defaultPageSize) &&
+      defaultPageSize > 0
+        ? Math.min(Math.max(Math.floor(defaultPageSize), 1), 200)
+        : 25;
+    isUserAction.current = false;
+    setRowsPerPage(fallbackPageSize);
+    setCurrentPage(1);
+  }, [defaultPageSize, isRemoteDataMode, rowsPerPage]);
 
   useEffect(() => {
     setScrollContainer(tableRef.current);
@@ -842,7 +1050,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     if (
       !isRouterReady ||
       isInitialMount.current ||
-      loading ||
+      effectiveLoading ||
       !isUserAction.current
     ) {
       isInitialMount.current = false;
@@ -881,7 +1089,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     window.history.replaceState(window.history.state, "", newUrl);
 
     isUserAction.current = false;
-  }, [currentPage, rowsPerPage, isRouterReady, loading]);
+  }, [currentPage, rowsPerPage, isRouterReady, effectiveLoading]);
 
   // Handle row click
   const handleRowClick = (row: T, index: number) => {
@@ -937,13 +1145,64 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   }, [getValue, orderedColumns, searchConfig.standard?.matcher]);
   const activeGlobalFilter =
     searchEnabled && searchMode === "standard" ? effectiveStandardSearchTerm : "";
+  const resolvedAiRequestMode: "full-data" | "plan-only" =
+    aiConfig?.requestMode ?? (isRemoteDataMode ? "plan-only" : "full-data");
+  const aiMaxContextRows =
+    typeof aiConfig?.maxContextRows === "number" &&
+    Number.isFinite(aiConfig.maxContextRows) &&
+    aiConfig.maxContextRows > 0
+      ? Math.min(Math.floor(aiConfig.maxContextRows), 500)
+      : 80;
+  const aiContextRows =
+    resolvedAiRequestMode === "plan-only"
+      ? tableData.slice(0, aiMaxContextRows)
+      : tableData;
+  const aiRequestMetadata = useMemo<Record<string, unknown>>(
+    () => ({
+      requestMode: resolvedAiRequestMode,
+      totalRowsAvailable:
+        isRemoteDataMode && typeof remoteTotalRows === "number"
+          ? remoteTotalRows
+          : tableData.length,
+      contextRows: aiContextRows.length,
+      remoteDataMode: isRemoteDataMode,
+      page: currentPage,
+      pageSize: rowsPerPage,
+      sort: sortConfig.key
+        ? {
+            key: sortConfig.key,
+            direction: sortConfig.direction,
+          }
+        : undefined,
+      filters: activeFilters,
+      globalFilter: activeGlobalFilter || undefined,
+    }),
+    [
+      activeFilters,
+      activeGlobalFilter,
+      aiContextRows.length,
+      currentPage,
+      isRemoteDataMode,
+      remoteTotalRows,
+      resolvedAiRequestMode,
+      rowsPerPage,
+      sortConfig.direction,
+      sortConfig.key,
+      tableData.length,
+    ],
+  );
   const aiSearchController = useAISearchController<T>({
     enabled: aiEnabled,
     query: aiQuery,
     model: selectedAiModel,
-    rows: tableData,
+    rows: aiContextRows,
     columns: orderedColumns,
+    requestMetadata: aiRequestMetadata,
     executor: aiConfig?.executor,
+    enablePlanExecution: aiConfig?.enablePlanExecution,
+    planValidator: aiConfig?.planValidator,
+    planExecutor: aiConfig?.planExecutor,
+    onPlanValidationError: aiConfig?.onPlanValidationError,
     getRowId: resolveRowId,
     getValue,
     emptyQueryMessage: aiConfig?.emptyQueryMessage,
@@ -952,6 +1211,26 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   });
   const aiSearchState = aiSearchController.state;
   const aiApplyRowFilter = aiConfig?.applyRowFilter ?? true;
+  const remoteAuthoritativeAiResult = useMemo<AISearchResult | null>(() => {
+    if (!isRemoteDataMode || searchMode !== "ai") return null;
+    const candidate = remoteMetadata?.aiResult;
+    if (!isRecordValue(candidate)) return null;
+    return candidate as AISearchResult;
+  }, [isRemoteDataMode, remoteMetadata, searchMode]);
+  const aiEffectiveResult = useMemo<AISearchResult | null>(() => {
+    const localResult = aiSearchState.result;
+    if (!remoteAuthoritativeAiResult) return localResult;
+    if (!localResult) return remoteAuthoritativeAiResult;
+
+    return {
+      ...localResult,
+      ...remoteAuthoritativeAiResult,
+      metadata: {
+        ...(localResult.metadata ?? {}),
+        ...(remoteAuthoritativeAiResult.metadata ?? {}),
+      },
+    };
+  }, [aiSearchState.result, remoteAuthoritativeAiResult]);
   const availableRowIdMap = useMemo(() => {
     const next = new Map<T, string>();
     tableData.forEach((row, index) => {
@@ -963,7 +1242,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     return new Set(Array.from(availableRowIdMap.values()));
   }, [availableRowIdMap]);
   const aiResolvedMatchedRowIds = useMemo<string[] | undefined>(() => {
-    const matched = aiSearchState.result?.matchedRowIds;
+    const matched = aiEffectiveResult?.matchedRowIds;
     if (!Array.isArray(matched) || matched.length === 0) return undefined;
 
     const validIds = matched
@@ -971,9 +1250,9 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       .filter((id) => availableRowIdSet.has(id));
 
     return validIds.length > 0 ? validIds : undefined;
-  }, [aiSearchState.result?.matchedRowIds, availableRowIdSet]);
+  }, [aiEffectiveResult?.matchedRowIds, availableRowIdSet]);
   const aiResolvedResult = useMemo(() => {
-    const result = aiSearchState.result;
+    const result = aiEffectiveResult;
     if (!result) return null;
 
     if (!Array.isArray(result.matchedRowIds) || result.matchedRowIds.length === 0) {
@@ -991,7 +1270,97 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       ...result,
       matchedRowIds: aiResolvedMatchedRowIds,
     };
-  }, [aiResolvedMatchedRowIds, aiSearchState.result]);
+  }, [aiResolvedMatchedRowIds, aiEffectiveResult]);
+  const aiRequestPlan = useMemo(() => {
+    if (searchMode !== "ai") return undefined;
+    return aiSearchState.result?.plan;
+  }, [aiSearchState.result?.plan, searchMode]);
+  const remoteRequest = useMemo<RemoteDataRequest | null>(() => {
+    if (!isRemoteDataMode) return null;
+    return {
+      page: currentPage,
+      pageSize: rowsPerPage,
+      sort: sortConfig.key
+        ? {
+            key: sortConfig.key,
+            direction: sortConfig.direction,
+          }
+        : undefined,
+      filters: activeFilters,
+      globalFilter: activeGlobalFilter || undefined,
+      searchMode,
+      aiPlan: aiRequestPlan,
+    };
+  }, [
+    activeFilters,
+    activeGlobalFilter,
+    aiRequestPlan,
+    currentPage,
+    isRemoteDataMode,
+    rowsPerPage,
+    searchMode,
+    sortConfig.direction,
+    sortConfig.key,
+  ]);
+  const remoteRequestSignature = useMemo(() => {
+    if (!remoteRequest) return "";
+    return JSON.stringify(remoteRequest);
+  }, [remoteRequest]);
+  useEffect(() => {
+    if (!isRemoteDataMode || !remoteDataSource || !remoteRequestSignature) return;
+
+    let requestPayload: RemoteDataRequest;
+    try {
+      requestPayload = JSON.parse(remoteRequestSignature) as RemoteDataRequest;
+    } catch {
+      setRemoteError("Failed to prepare remote request.");
+      return;
+    }
+
+    const requestSequence = remoteRequestSequenceRef.current + 1;
+    remoteRequestSequenceRef.current = requestSequence;
+    const controller = new AbortController();
+
+    setRemoteLoading(true);
+    setRemoteError(null);
+    setRemoteMetadata(null);
+
+    remoteDataSource
+      .fetchRows(requestPayload, { signal: controller.signal })
+      .then((payload) => {
+        if (remoteRequestSequenceRef.current !== requestSequence) return;
+        const nextRows = Array.isArray(payload?.rows) ? payload.rows : [];
+        const nextTotalRows =
+          typeof payload?.totalRows === "number" && Number.isFinite(payload.totalRows)
+            ? Math.max(0, Math.floor(payload.totalRows))
+            : nextRows.length;
+        setTableData(nextRows);
+        setRemoteTotalRows(nextTotalRows);
+        setRemoteMetadata(
+          payload?.metadata && isRecordValue(payload.metadata)
+            ? (payload.metadata as Record<string, unknown>)
+            : null,
+        );
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (remoteRequestSequenceRef.current !== requestSequence) return;
+        setTableData([]);
+        setRemoteTotalRows(0);
+        setRemoteError(toErrorMessage(error));
+        setRemoteMetadata(null);
+      })
+      .finally(() => {
+        if (remoteRequestSequenceRef.current !== requestSequence) return;
+        setRemoteLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [
+    isRemoteDataMode,
+    remoteDataSource,
+    remoteRequestSignature,
+  ]);
   const aiGroupingColumnKeys = useMemo(() => {
     if (!aiEnabled || searchMode !== "ai") return null;
     if (aiSearchState.status !== "success") return null;
@@ -999,8 +1368,12 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     const groupedSection = aiResolvedResult?.groupedMetrics?.[0];
     const uiHints = aiResolvedResult?.ui;
     const hasExplicitGroupIntent = /group(?:ed)?\s+by/i.test(aiSearchState.query);
+    const isPivotPresentation =
+      uiHints?.presentation === "pivot" ||
+      /\bpivot\b|\bcross\s*tab\b|\bcrosstab\b/i.test(aiSearchState.query);
     const hasGroupingSignal =
-      uiHints?.presentation === "tree-group" || hasExplicitGroupIntent;
+      uiHints?.presentation === "tree-group" ||
+      (hasExplicitGroupIntent && !isPivotPresentation);
     if (!hasGroupingSignal) return null;
 
     const resolvedColumns = resolveAiGroupByColumns(
@@ -1039,6 +1412,13 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     });
   }, [aiGroupingColumnKeys, aiSearchState.query, orderedColumns]);
   const aiPrimaryGroupingLabel = aiGroupingColumnLabels?.[0] ?? null;
+  const aiDateBucketByColumn = useMemo(() => {
+    const map = new Map<string, AIQueryPlanDateBucketUnit>();
+    (aiResolvedResult?.plan?.dateBuckets ?? []).forEach((bucket) => {
+      map.set(bucket.column, bucket.unit);
+    });
+    return map;
+  }, [aiResolvedResult?.plan?.dateBuckets]);
   const aiGroupedTreeData = useMemo<T[] | null>(() => {
     if (!Array.isArray(aiGroupingColumnKeys) || aiGroupingColumnKeys.length === 0) {
       return null;
@@ -1101,12 +1481,17 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       const buckets = new Map<string, T[]>();
       rows.forEach((row) => {
         const groupValueRaw = getValue(row, groupKey);
+        const bucketUnit = aiDateBucketByColumn.get(groupKey);
+        const bucketedValue =
+          bucketUnit && groupValueRaw !== undefined && groupValueRaw !== null
+            ? formatDateBucketValue(groupValueRaw, bucketUnit)
+            : null;
         const groupValue =
           groupValueRaw === undefined ||
           groupValueRaw === null ||
           String(groupValueRaw).trim().length === 0
             ? "(empty)"
-            : String(groupValueRaw);
+            : bucketedValue ?? String(groupValueRaw);
         const bucket = buckets.get(groupValue) ?? [];
         bucket.push(row);
         buckets.set(groupValue, bucket);
@@ -1153,6 +1538,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     aiApplyRowFilter,
     aiGroupingColumnKeys,
     aiPrimaryGroupingColumnKey,
+    aiDateBucketByColumn,
     availableRowIdMap,
     aiResolvedResult?.matchedRowIds,
     orderedColumns,
@@ -1201,6 +1587,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   const aiExpandGroups = aiResolvedResult?.ui?.expandGroups ?? true;
   const shouldApplyAiPluginRowFilter =
     aiApplyRowFilter &&
+    !isRemoteDataMode &&
     !aiGroupingActive &&
     Array.isArray(aiResolvedResult?.matchedRowIds) &&
     aiResolvedResult.matchedRowIds.length > 0;
@@ -1259,10 +1646,10 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     tree: effectiveTreeConfig,
   });
   const filteringPlugin = useFilteringFeaturePlugin<T>({
-    columnFilters: activeFilters as ColumnFilters,
-    globalFilter: activeGlobalFilter,
+    columnFilters: (isRemoteDataMode ? {} : activeFilters) as ColumnFilters,
+    globalFilter: isRemoteDataMode ? "" : activeGlobalFilter,
     getValue,
-    globalFilterMatcher: standardGlobalFilterMatcher,
+    globalFilterMatcher: isRemoteDataMode ? undefined : standardGlobalFilterMatcher,
   });
   const aiSearchPlugin = useAISearchFeaturePlugin<T>({
     mode: searchMode,
@@ -1274,14 +1661,14 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
   });
   const sortingPlugin = useSortingFeaturePlugin<T>({
     sortConfig,
-    enabled: sortable,
+    enabled: sortable && !isRemoteDataMode,
     getValue,
   });
   const rowReorderPlugin = useRowReorderFeaturePlugin<T>({
-    enabled: rowReorderable && !sortConfig.key && !treeEnabled,
+    enabled: rowReorderable && !sortConfig.key && !treeEnabled && !isRemoteDataMode,
   });
   const paginationPlugin = usePaginationFeaturePlugin<T>({
-    enabled: pagination,
+    enabled: pagination && !isRemoteDataMode,
     currentPage,
     pageSize: rowsPerPage,
   });
@@ -1442,7 +1829,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       | undefined
   )?.getSnapshot?.();
 
-  const totalRowCount =
+  const localTotalRowCount =
     paginationSnapshot?.totalRows ??
     (pluginApiMap.aiSearch as
       | { getFilteredCount?: () => number }
@@ -1451,22 +1838,46 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     (pluginApiMap.filtering as { getFilteredCount?: () => number } | undefined)
       ?.getFilteredCount?.() ??
     effectiveData.length;
-  const startIndex = paginationSnapshot?.startIndex ?? (totalRowCount > 0 ? 0 : -1);
-  const endIndex =
-    paginationSnapshot?.endIndex ??
-    (viewRows.length > 0 && startIndex >= 0 ? startIndex + viewRows.length - 1 : -1);
-  const pageCount =
-    rowsPerPage === "all"
+  const totalRowCount = isRemoteDataMode
+    ? (typeof remoteTotalRows === "number" ? remoteTotalRows : tableData.length)
+    : localTotalRowCount;
+  const startIndex = isRemoteDataMode
+    ? rowsPerPage === "all"
+      ? totalRowCount > 0
+        ? 0
+        : -1
+      : (currentPage - 1) * rowsPerPage
+    : paginationSnapshot?.startIndex ?? (totalRowCount > 0 ? 0 : -1);
+  const endIndex = isRemoteDataMode
+    ? viewRows.length > 0 && startIndex >= 0
+      ? startIndex + viewRows.length - 1
+      : -1
+    : paginationSnapshot?.endIndex ??
+      (viewRows.length > 0 && startIndex >= 0 ? startIndex + viewRows.length - 1 : -1);
+  const pageCount = isRemoteDataMode
+    ? rowsPerPage === "all"
+      ? totalRowCount > 0
+        ? 1
+        : 0
+      : Math.ceil(totalRowCount / rowsPerPage) || 1
+    : rowsPerPage === "all"
       ? totalRowCount > 0
         ? 1
         : 0
       : Math.ceil(totalRowCount / rowsPerPage) || 1;
-  const currentPageDisplay = paginationSnapshot?.currentPage ?? currentPage;
+  const currentPageDisplay = isRemoteDataMode
+    ? currentPage
+    : paginationSnapshot?.currentPage ?? currentPage;
   const effectiveRowsPerPage =
     rowsPerPage === "all" ? Math.max(totalRowCount, 1) : rowsPerPage;
 
   useEffect(() => {
-    if (!pagination || rowsPerPage === "all" || loading || totalRowCount === 0) {
+    if (
+      !pagination ||
+      rowsPerPage === "all" ||
+      effectiveLoading ||
+      totalRowCount === 0
+    ) {
       return;
     }
 
@@ -1475,7 +1886,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       isUserAction.current = false;
       setCurrentPage(maxPage);
     }
-  }, [currentPage, loading, pagination, rowsPerPage, totalRowCount]);
+  }, [currentPage, effectiveLoading, pagination, rowsPerPage, totalRowCount]);
 
   const pluginOverlays = useMemo(
     () => legacyPlugins.map((plugin) => plugin.hooks?.renderOverlay?.()),
@@ -1720,7 +2131,8 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
     return [...new Set(values)];
   };
 
-  const canReorderRows = rowReorderable && !sortConfig.key && !treeEnabled;
+  const canReorderRows =
+    rowReorderable && !sortConfig.key && !treeEnabled && !isRemoteDataMode;
   const showRowHandle = rowReorderable && showRowDragHandle && !treeEnabled;
   const rowHandleWidth = 36;
 
@@ -2092,8 +2504,95 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
       Boolean(aiSearchState.error));
   const showGroupedMetricsPanel =
     aiResolvedResult?.ui?.showGroupedMetricsPanel ?? true;
+  const aiPresentationMode =
+    aiResolvedResult?.ui?.presentation ?? aiResolvedResult?.plan?.presentation ?? "table";
+  const shouldRenderPivotGroupedMetrics = aiPresentationMode === "pivot";
+  const aiPivotGroupLabels = useMemo(() => {
+    if (!shouldRenderPivotGroupedMetrics) return null;
+
+    const candidates = [
+      ...(Array.isArray(aiResolvedResult?.ui?.groupByLevels)
+        ? aiResolvedResult.ui.groupByLevels
+        : []),
+      ...(typeof aiResolvedResult?.ui?.groupBy === "string"
+        ? [aiResolvedResult.ui.groupBy]
+        : []),
+      ...(typeof aiResolvedResult?.groupedMetrics?.[0]?.groupBy === "string"
+        ? [aiResolvedResult.groupedMetrics[0].groupBy]
+        : []),
+    ];
+
+    const uniqueKeys = Array.from(
+      new Set(candidates.map((value) => value.trim()).filter((value) => value.length > 0)),
+    );
+    if (uniqueKeys.length === 0) return null;
+
+    return uniqueKeys.map((key) => {
+      const match = orderedColumns.find((column) => String(column.key) === key);
+      return match?.label ?? key;
+    });
+  }, [aiResolvedResult, orderedColumns, shouldRenderPivotGroupedMetrics]);
+  const aiPlanExecutionMetadata = isRecordValue(
+    aiResolvedResult?.metadata?.planExecution,
+  )
+    ? (aiResolvedResult.metadata?.planExecution as Record<string, unknown>)
+    : null;
+  const aiServerPlanExecutionMetadata = isRecordValue(
+    aiResolvedResult?.metadata?.serverPlanExecution,
+  )
+    ? (aiResolvedResult.metadata?.serverPlanExecution as Record<string, unknown>)
+    : null;
+  const aiServerExecutionAuthoritative =
+    aiServerPlanExecutionMetadata?.authoritative === true;
+  const aiServerExecutionApproximate =
+    aiServerPlanExecutionMetadata?.approximate === true;
+  const aiRequestedPresentation =
+    typeof aiPlanExecutionMetadata?.requestedPresentation === "string"
+      ? aiPlanExecutionMetadata.requestedPresentation
+      : null;
+  const aiAppliedPresentation =
+    typeof aiPlanExecutionMetadata?.appliedPresentation === "string"
+      ? aiPlanExecutionMetadata.appliedPresentation
+      : null;
+  const aiPresentationReason =
+    typeof aiPlanExecutionMetadata?.presentationReason === "string"
+      ? aiPlanExecutionMetadata.presentationReason
+      : null;
+  const aiResolutionMode =
+    typeof aiResolvedResult?.metadata?.resolution === "string"
+      ? aiResolvedResult.metadata.resolution
+      : null;
+  const aiQualityScore =
+    typeof aiResolvedResult?.metadata?.qualityScore === "number" &&
+    Number.isFinite(aiResolvedResult.metadata.qualityScore)
+      ? aiResolvedResult.metadata.qualityScore
+      : null;
+  const aiQualityBlockers = Array.isArray(
+    aiResolvedResult?.metadata?.qualityBlockers,
+  )
+    ? aiResolvedResult.metadata.qualityBlockers
+        .filter(
+          (blocker): blocker is string =>
+            typeof blocker === "string" && blocker.trim().length > 0,
+        )
+        .map((blocker) => blocker.replace(/_/g, " "))
+    : [];
   const aiMatchedCount = aiResolvedResult?.matchedRowIds?.length;
   const aiFilteredCount = aiSearchPluginApi?.getFilteredCount?.();
+  const remoteQueryDurationMs =
+    isRemoteDataMode &&
+    remoteMetadata &&
+    typeof remoteMetadata.queryMs === "number" &&
+    Number.isFinite(remoteMetadata.queryMs)
+      ? remoteMetadata.queryMs
+      : null;
+  const remoteDatasetRows =
+    isRemoteDataMode &&
+    remoteMetadata &&
+    typeof remoteMetadata.datasetRows === "number" &&
+    Number.isFinite(remoteMetadata.datasetRows)
+      ? remoteMetadata.datasetRows
+      : null;
 
   const handleSearchInputChange = (value: string) => {
     if (searchMode === "ai") {
@@ -2181,12 +2680,6 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                     }
                     className="rg-search-input bg-white rounded-lg border border-grey-100 py-2 text-xs sm:text-sm outline-none transition-colors hover:border-grey-200 focus:border-primary-400 dark:bg-slate-950 dark:border-slate-800 relative z-0"
                     onChange={(e) => handleSearchInputChange(e.target.value)}
-                    onKeyDown={(event) => {
-                      if (searchMode !== "ai") return;
-                      if (event.key !== "Enter") return;
-                      event.preventDefault();
-                      runAISearch();
-                    }}
                   />
                   {showAnimatedAiPlaceholder && (
                     <span className="rg-ai-animated-placeholder pointer-events-none absolute left-3 right-3 top-1/2 -translate-y-1/2 overflow-hidden whitespace-nowrap text-ellipsis">
@@ -2221,6 +2714,9 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                         ? "Running…"
                         : aiRunButtonLabel}
                     </button>
+                    <span className="text-[11px] text-grey-300">
+                      Click <strong>{aiRunButtonLabel}</strong> to apply AI results.
+                    </span>
                   </>
                 )}
               </>
@@ -2281,6 +2777,23 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                 {aiResolvedResult.explanation}
               </p>
             )}
+            {aiResolutionMode === "smart-fallback" && (
+              <p className="mt-2 text-[11px] text-amber-600">
+                Deterministic fallback was applied
+                {typeof aiQualityScore === "number"
+                  ? ` (quality score: ${aiQualityScore})`
+                  : ""}
+                {aiQualityBlockers.length > 0
+                  ? ` due to: ${aiQualityBlockers.join(", ")}.`
+                  : "."}
+              </p>
+            )}
+
+            {aiResolvedResult?.plan && (
+              <p className="mt-2 text-[11px] text-grey-300">
+                Applied plan: {formatAIQueryPlanSummary(aiResolvedResult.plan)}
+              </p>
+            )}
 
             {typeof aiMatchedCount === "number" && (
               <p className="mt-2 text-[11px] text-grey-300">
@@ -2288,6 +2801,33 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                 {typeof aiFilteredCount === "number"
                   ? ` · Visible rows after hierarchy merge: ${aiFilteredCount}`
                   : ""}
+              </p>
+            )}
+            {isRemoteDataMode && (remoteQueryDurationMs !== null || remoteDatasetRows !== null) && (
+              <p className="mt-1 text-[11px] text-grey-300">
+                Remote execution
+                {remoteQueryDurationMs !== null ? ` · ${remoteQueryDurationMs}ms` : ""}
+                {remoteDatasetRows !== null
+                  ? ` · dataset size: ${remoteDatasetRows.toLocaleString()} rows`
+                  : ""}
+              </p>
+            )}
+            {isRemoteDataMode && aiServerExecutionAuthoritative && (
+              <p className="mt-1 text-[11px] text-grey-300">
+                AI result source: server-side authoritative plan execution
+                {aiServerExecutionApproximate ? " (approximate due to row cap)." : "."}
+              </p>
+            )}
+            {aiAppliedPresentation && (
+              <p className="mt-1 text-[11px] text-grey-300">
+                Layout:{" "}
+                <strong>
+                  {aiRequestedPresentation &&
+                  aiRequestedPresentation !== aiAppliedPresentation
+                    ? `${aiRequestedPresentation} -> ${aiAppliedPresentation}`
+                    : aiAppliedPresentation}
+                </strong>
+                {aiPresentationReason ? ` · ${aiPresentationReason}` : ""}
               </p>
             )}
 
@@ -2303,6 +2843,15 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                 .
               </p>
             )}
+            {!aiGroupingActive &&
+              shouldRenderPivotGroupedMetrics &&
+              Array.isArray(aiPivotGroupLabels) &&
+              aiPivotGroupLabels.length > 0 && (
+                <p className="mt-1 text-[11px] text-grey-300">
+                  Pivot view is active by{" "}
+                  <strong>{aiPivotGroupLabels.join(" -> ")}</strong>.
+                </p>
+              )}
 
             {Array.isArray(aiResolvedResult?.insights) &&
               aiResolvedResult.insights.length > 0 && (
@@ -2322,48 +2871,119 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
               Array.isArray(aiResolvedResult?.groupedMetrics) &&
               aiResolvedResult.groupedMetrics.length > 0 && (
                 <div className="mt-3 space-y-3">
-                  {aiResolvedResult.groupedMetrics.map((section, sectionIndex) => (
-                    <div
-                      key={`${section.groupBy}-${sectionIndex}`}
-                      className="rounded-lg border border-grey-100 bg-white-200 p-3"
-                    >
-                      <p className="text-xs font-semibold text-dark-200">
-                        {section.title || `Group by ${section.groupBy}`}
-                      </p>
-                      <div className="mt-2 space-y-2">
-                        {section.rows.map((groupRow, rowIndex) => (
-                          <div
-                            key={`${groupRow.key}-${rowIndex}`}
-                            className="rounded-md border border-grey-100 bg-white px-3 py-2"
-                          >
-                            <div className="flex flex-wrap gap-x-4 gap-y-1 items-center">
-                              <span className="text-xs font-medium text-dark-200">
-                                {groupRow.label || groupRow.key}
-                              </span>
-                              {typeof groupRow.count === "number" && (
-                                <span className="text-[11px] text-grey-300">
-                                  Rows: {groupRow.count}
-                                </span>
-                              )}
-                            </div>
-                            {Array.isArray(groupRow.metrics) &&
-                              groupRow.metrics.length > 0 && (
-                                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-                                  {groupRow.metrics.map((metric, metricIndex) => (
-                                    <span
-                                      key={`${metric.key}-${metricIndex}`}
-                                      className="text-[11px] text-grey-300"
+                  {aiResolvedResult.groupedMetrics.map((section, sectionIndex) => {
+                    const metricHeaders = Array.from(
+                      new Map(
+                        section.rows
+                          .flatMap((row) => row.metrics ?? [])
+                          .map((metric) => [metric.key, metric]),
+                      ).values(),
+                    );
+
+                    return (
+                      <div
+                        key={`${section.groupBy}-${sectionIndex}`}
+                        className="rounded-lg border border-grey-100 bg-white-200 p-3"
+                      >
+                        <p className="text-xs font-semibold text-dark-200">
+                          {section.title || `Group by ${section.groupBy}`}
+                        </p>
+                        {shouldRenderPivotGroupedMetrics ? (
+                          <div className="mt-2 overflow-x-auto rounded-md border border-grey-100 bg-white">
+                            <table className="min-w-full text-xs">
+                              <thead>
+                                <tr className="border-b border-grey-100 bg-white-150">
+                                  <th className="px-3 py-2 text-left font-semibold text-dark-200">
+                                    {section.groupBy}
+                                  </th>
+                                  <th className="px-3 py-2 text-left font-semibold text-dark-200">
+                                    Rows
+                                  </th>
+                                  {metricHeaders.map((metricHeader) => (
+                                    <th
+                                      key={`pivot-header-${metricHeader.key}`}
+                                      className="px-3 py-2 text-left font-semibold text-dark-200"
                                     >
-                                      {metric.label}: {formatAIMetricValue(metric)}
-                                    </span>
+                                      {metricHeader.label}
+                                    </th>
                                   ))}
-                                </div>
-                              )}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {section.rows.map((groupRow, rowIndex) => {
+                                  const metricMap = new Map(
+                                    (groupRow.metrics ?? []).map((metric) => [
+                                      metric.key,
+                                      metric,
+                                    ]),
+                                  );
+                                  return (
+                                    <tr
+                                      key={`pivot-row-${groupRow.key}-${rowIndex}`}
+                                      className="border-b border-grey-100 last:border-b-0"
+                                    >
+                                      <td className="px-3 py-2 text-dark-200 font-medium">
+                                        {groupRow.label || groupRow.key}
+                                      </td>
+                                      <td className="px-3 py-2 text-grey-300">
+                                        {typeof groupRow.count === "number"
+                                          ? groupRow.count
+                                          : "-"}
+                                      </td>
+                                      {metricHeaders.map((metricHeader) => {
+                                        const metric = metricMap.get(metricHeader.key);
+                                        return (
+                                          <td
+                                            key={`pivot-cell-${groupRow.key}-${metricHeader.key}`}
+                                            className="px-3 py-2 text-grey-300"
+                                          >
+                                            {metric ? formatAIMetricValue(metric) : "-"}
+                                          </td>
+                                        );
+                                      })}
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
                           </div>
-                        ))}
+                        ) : (
+                          <div className="mt-2 space-y-2">
+                            {section.rows.map((groupRow, rowIndex) => (
+                              <div
+                                key={`${groupRow.key}-${rowIndex}`}
+                                className="rounded-md border border-grey-100 bg-white px-3 py-2"
+                              >
+                                <div className="flex flex-wrap gap-x-4 gap-y-1 items-center">
+                                  <span className="text-xs font-medium text-dark-200">
+                                    {groupRow.label || groupRow.key}
+                                  </span>
+                                  {typeof groupRow.count === "number" && (
+                                    <span className="text-[11px] text-grey-300">
+                                      Rows: {groupRow.count}
+                                    </span>
+                                  )}
+                                </div>
+                                {Array.isArray(groupRow.metrics) &&
+                                  groupRow.metrics.length > 0 && (
+                                    <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                                      {groupRow.metrics.map((metric, metricIndex) => (
+                                        <span
+                                          key={`${metric.key}-${metricIndex}`}
+                                          className="text-[11px] text-grey-300"
+                                        >
+                                          {metric.label}: {formatAIMetricValue(metric)}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
           </div>
@@ -2594,7 +3214,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                 </thead>
 
                 <tbody className="divide-y divide-grey-100">
-                  {loading ? (
+                  {effectiveLoading ? (
                     [...Array(effectiveRowsPerPage)].map((_, i) => (
                       <tr key={`skeleton-${i}`} className="animate-pulse">
                         {showRowHandle && (
@@ -3001,10 +3621,11 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                           />
                           <div>
                             <p className="text-sm font-medium text-grey-300">
-                              No results found
+                              {remoteError ? "Unable to load results" : "No results found"}
                             </p>
                             <p className="text-xs text-grey-200 mt-1">
-                              Try adjusting your search, filters, or AI query
+                              {remoteError ??
+                                "Try adjusting your search, filters, or AI query"}
                             </p>
                           </div>
                         </div>
@@ -3025,6 +3646,7 @@ function AdvancedTableInner<T extends Record<string, unknown>>(
                 </span>
                 <RowsPerPageDropdown
                   value={rowsPerPage}
+                  options={remoteRowsPerPageOptions}
                   totalRows={totalRowCount}
                   storageKey={storageKey}
                   onChange={(val) => {
